@@ -17,8 +17,12 @@ bin/
 *.tmp
 configs/join.token
 logs/
+# 自动注册自启动时生成的 wrapper 脚本（按安装位置生成，不入库）
+mtun-*-autostart.ps1
 # runtime configs (keep only examples)
 configs/server.yaml
 configs/client.yaml
 # 拆分仓库时生成的临时工作树
 .split/
+# 本地工具缓存（不含项目内容）
+.trae/

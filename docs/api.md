@@ -25,7 +25,7 @@ mtun 是中继式异地组网工具，不安装 TUN 驱动，由服务端和客�
 | 10003 | STUN 预留 | 当前版本未启用 |
 | 10004/TCP | 服务端管理面板 | 默认仅 `127.0.0.1` |
 | 10005/TCP | 客户端管理面板 | 默认仅 `127.0.0.1` |
-| 10100-10999/TCP | 转发端口 | 由服务端 `publish.port_range` 控制，可修改 |
+| 10010-20000/TCP | 自动分配端口段 | 规则留空时使用，可由 `publish.port_range` 调整；手动端口不受限制 |
 
 公网部署服务端时，至少需要放行 `10000/TCP` 和转发端口范围。
 
@@ -134,7 +134,7 @@ mtun rule delete -c configs/client.yaml -name web
 
 - 名称不能为空，最多 64 字符，同一客户端内唯一。
 - `proto` 仅支持 `tcp`（默认）和 `http`。
-- `listen` 需在 10000-65535；服务端还会校验是否落在 `publish.port_range` 内（默认 10100-10999）。
+- `listen` 需在 10000-65535；留空（0）时服务端在 `publish.port_range`（默认 10010-20000）内自动分配，手动填写的端口不受该段限制。
 - `target` 必须是 `host:port` 形式的内网地址。
 
 ### 2.6 在线更新与自启动
@@ -324,6 +324,16 @@ Invoke-RestMethod -Uri "$base/api/status" -Headers $h
 ```
 
 成功返回 `{"ok":true}`。
+
+### 4.5.1 POST /api/rules/batch
+
+批量删除本机规则。客户端只落盘并重连一次。
+
+```json
+{"names":["web","nas"]}
+```
+
+成功返回 `{"ok":true,"removed":2}`；选中的规则都不存在时返回 `400`。
 
 ### 4.6 GET /api/autostart
 
@@ -528,7 +538,7 @@ Invoke-RestMethod -Uri "$base/api/status" -Headers $h
 ```
 
 - `op`：`add`、`update`、`delete`；`delete` 只需 `rule.name`。
-- 规则校验同客户端，端口需在 `publish.port_range` 内，名称或端口冲突返回 `409`。
+- 规则校验同客户端，端口需在 10000-65535（留空则由服务端自动分配），名称或端口冲突返回 `409`。
 - 响应：`{"ok":true,"online":true,"queued":false,"rules":[...]}`。
 
 ### 5.11 POST /api/nodes/access
@@ -606,6 +616,52 @@ Invoke-RestMethod -Uri "$base/api/status" -Headers $h
 
 `GET /api/nodes` 的每个节点新增 `has_password` 字段，用于面板显示是否已设置独立密码。
 
+### 5.14 POST /api/rules/batch
+
+对多条规则执行同一种操作（面板「转发规则」页的复选框批量操作）。
+
+```json
+{
+  "op": "update",
+  "targets": [{"node":"office-pc","name":"api"},{"node":"nas","name":"web"}],
+  "visibility": "nodes",
+  "visible_to": ["raspi"],
+  "bandwidth_mbps": 10,
+  "max_conns": 50
+}
+```
+
+- `op`：`delete`（只需 `targets`）或 `update`。
+- `update` 只修改传入的字段：未传 `visibility` 不动可见范围，未传 `bandwidth_mbps`/`max_conns` 不动限速与并发；单项填 0 表示取消限制。
+- 单次最多 200 条，重复目标自动去重。离线节点仍走排队语义，上线后自动同步。
+- 逐条执行，失败不影响其他目标：
+  ```json
+  {"ok":false,"applied":1,"queued":1,"failed":[{"node":"nas","name":"web","error":"规则 \"web\" 不存在"}]}
+  ```
+  `applied` 为成功条数，`queued` 为其中节点离线待同步的条数。
+
+### 5.15 GET/POST /api/backup
+
+备份与恢复服务端的配置及同目录状态文件（面板「备份与恢复」页）。
+
+- `GET /api/backup`：直接下载 JSON 备份，`Content-Disposition` 为附件，
+  形如 `mtun-server-backup-20261201-101500.json`。内容为：
+  ```json
+  {"version":1,"role":"server","created_at":"...","host":"...","files":{"server.yaml":"<base64>","server.yaml.join":"<base64>"}}
+  ```
+  包含主配置、`.join`、`.joinplain`、`.passwd`、`.pin`、`.apitoken`、`.access.json`、
+  `.rules.json`、`.nodepass.json`、`.traffic.json`（存在才打包）。**文件含密码等敏感信息，请按密码同等级别保管。**
+- `POST /api/backup`（必须携带 PIN）：用备份覆盖当前文件，随后自动重启服务端。
+  ```json
+  {"pin":"123456","archive":{"version":1,"role":"server","files":{"server.yaml":"<base64>"}}}
+  ```
+  - 只允许写回 `<配置>` 及其已知后缀的附属文件，包含其他文件名（如 `../evil`）整包拒绝；
+    缺少主配置文件也拒绝。
+  - 角色不匹配返回 `400`；先写临时文件再统一 rename，失败不会留下半写的目标文件。
+  - 返回 `{"ok":true,"files":["server.yaml",...],"restarting":true}`；
+    自动重启失败时返回 `restarting:false` 并提示手动重启。
+- 命令行等价操作：`mtun backup` / `mtun restore`，见第 7 节。
+
 ---
 
 ## 6. 规则可见范围
@@ -636,6 +692,8 @@ Invoke-RestMethod -Uri "$base/api/status" -Headers $h
 | `mtun access -c 配置 [-password 密码]` | 设置客户端接入密码 |
 | `mtun pin -c 配置 -new 123456` | 设置或重置服务端敏感操作 PIN |
 | `mtun rule add/list/delete` | 管理转发规则 |
+| `mtun backup -c 配置 -o 备份文件` | 导出配置、密码与运行状态（服务端/客户端通用） |
+| `mtun restore -c 配置 -f 备份文件` | 覆盖恢复，需重启服务后生效 |
 | `mtun web [-url 地址]` | 打开本地控制台 |
 | `mtun service` | 查看当前平台自启动说明 |
 | `mtun update [-check] [-c 配置]` | 在线更新 |
@@ -663,7 +721,7 @@ Invoke-RestMethod -Uri "$base/api/status" -Headers $h
 | `panel.page_size` | 列表分页大小 |
 | `overlay.cidr` | 组网网段，默认 `100.64.0.0/10` |
 | `overlay.server_ip` | 服务端虚拟 IP，默认 `100.64.0.1` |
-| `publish.port_range` | 转发端口范围，默认 `10100-10999` |
+| `publish.port_range` | 自动分配端口段，默认 `10010-20000`；不影响手动填写的端口 |
 | `publish.rules` | 转发规则列表 |
 | `routes` / `acl` | 预留字段 |
 
@@ -702,7 +760,7 @@ POST 请求补上 `Content-Type: application/json`。
 确认服务端 `10000/TCP` 已放行、接入密码正确，且日志中出现“已连接服务端”。
 
 **转发端口访问不通**
-确认端口在 `publish.port_range` 内，防火墙已放行，内网目标可从客户端访问。
+确认端口已被服务端监听（留空时在自动分配段内），防火墙已放行，内网目标可从客户端访问。
 
 **在线更新失败**
 检查服务器能否访问 GitHub；可使用 `-Mirror` 镜像或 `-LocalFile` 离线方式安装。

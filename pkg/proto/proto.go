@@ -91,6 +91,10 @@ type PublishRule struct {
 	Visibility string `json:"visibility,omitempty" yaml:"visibility,omitempty"`
 	// VisibleTo 仅在 Visibility=nodes 时生效，保存可见该规则的节点 ID。
 	VisibleTo []string `json:"visible_to,omitempty" yaml:"visible_to,omitempty"`
+	// BandwidthMbps 是这条规则的共享带宽上限（Mbps），0 表示不单独限速。
+	BandwidthMbps int `json:"bandwidth_mbps,omitempty" yaml:"bandwidth_mbps,omitempty"`
+	// MaxConns 是这条规则允许的最大并发连接数，0 表示不限制。
+	MaxConns int `json:"max_conns,omitempty" yaml:"max_conns,omitempty"`
 }
 
 // VisibilityMode 把空值归一为 all，避免旧配置出现未知模式。
@@ -132,6 +136,9 @@ type RuleStatus struct {
 	Message    string   `json:"message,omitempty"`
 	Visibility string   `json:"visibility"`
 	VisibleTo  []string `json:"visible_to,omitempty"`
+	// BandwidthMbps / MaxConns 回显规则级限速与并发上限（0 表示未设置）。
+	BandwidthMbps int `json:"bandwidth_mbps,omitempty"`
+	MaxConns      int `json:"max_conns,omitempty"`
 }
 
 type SelfInfo struct {

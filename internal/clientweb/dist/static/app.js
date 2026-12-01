@@ -9,6 +9,7 @@ const state = {
   updateAvailable: false,
   serverPrefilled: false,
   autostart: null,
+  selectedRules: new Set(),
 };
 
 const ROUTES = new Set(["overview", "server", "rules", "peers", "update"]);
@@ -133,30 +134,62 @@ async function changeRuleVisibility(rule) {
   }
 }
 
+function listenText(rule) {
+  return rule && rule.listen ? String(rule.listen) : "自动分配";
+}
+
+function limitText(rule) {
+  const bw = rule.bandwidth_mbps ? `${rule.bandwidth_mbps} Mbps` : "不限速";
+  const mc = rule.max_conns ? `${rule.max_conns} 连接` : "不限连接";
+  return `${bw} / ${mc}`;
+}
+
 function renderRules(rules) {
   const tbody = $("rows");
   tbody.replaceChildren();
   const q = state.ruleQuery.trim().toLowerCase();
   const list = (rules || []).filter((rule) => {
     if (!q) return true;
-    return [rule.name, rule.proto, rule.listen, rule.target, visibilityText(rule)]
+    return [rule.name, rule.proto, rule.listen, rule.target, limitText(rule), visibilityText(rule)]
       .join(" ")
       .toLowerCase()
       .includes(q);
   });
   $("rule-count").textContent = `${list.length} / ${(rules || []).length} 条规则`;
 
+  // 仅保留仍然存在的规则选择。
+  const names = new Set((rules || []).map((rule) => rule.name));
+  for (const name of Array.from(state.selectedRules)) {
+    if (!names.has(name)) state.selectedRules.delete(name);
+  }
+  updateBatchBar(list);
+
   if (!list.length) {
-    emptyRow(tbody, 7, (rules || []).length ? "没有匹配的规则" : "还没有转发规则，添加后服务端会监听对应公网端口");
+    emptyRow(tbody, 9, (rules || []).length ? "没有匹配的规则" : "还没有转发规则，添加后服务端会监听对应公网端口");
     return;
   }
 
   for (const rule of list) {
     const tr = document.createElement("tr");
+    const checkTd = document.createElement("td");
+    checkTd.className = "col-check";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = state.selectedRules.has(rule.name);
+    box.setAttribute("aria-label", `选择规则 ${rule.name}`);
+    box.addEventListener("change", () => {
+      if (box.checked) state.selectedRules.add(rule.name);
+      else state.selectedRules.delete(rule.name);
+      renderRules(rules);
+    });
+    checkTd.appendChild(box);
+    tr.appendChild(checkTd);
+
     tr.appendChild(cell(rule.name));
     tr.appendChild(cell(rule.proto));
-    tr.appendChild(cell(String(rule.listen), true));
+    tr.appendChild(cell(listenText(rule), true));
     tr.appendChild(cell(rule.target, true));
+    tr.appendChild(cell(limitText(rule)));
 
     const visTd = document.createElement("td");
     visTd.appendChild(document.createTextNode(visibilityText(rule)));
@@ -193,6 +226,32 @@ function renderRules(rules) {
     tr.appendChild(op);
 
     tbody.appendChild(tr);
+  }
+}
+
+// updateBatchBar 同步「已选 N 条」、全选状态与按钮可用性。
+function updateBatchBar(list) {
+  const count = state.selectedRules.size;
+  $("rule-selected").textContent = `已选 ${count} 条`;
+  const allChecked = list.length > 0 && list.every((rule) => state.selectedRules.has(rule.name));
+  $("rule-select-all").checked = allChecked;
+  $("rule-select-all").indeterminate = !allChecked && list.some((rule) => state.selectedRules.has(rule.name));
+  $("batch-delete").disabled = count === 0;
+}
+
+// batchDeleteRules 批量删除本机规则：一次提交，客户端只重连一次。
+async function batchDeleteRules() {
+  const names = Array.from(state.selectedRules);
+  if (!names.length) return;
+  if (!confirm(`确定删除选中的 ${names.length} 条规则？服务端会立即停止对应端口。`)) return;
+  setMsg("rule-msg", "");
+  try {
+    const data = await postJSON("/api/rules/batch", { names });
+    state.selectedRules.clear();
+    setMsg("rule-msg", `已删除 ${data.removed || 0} 条规则`, true);
+    await refresh();
+  } catch (err) {
+    setMsg("rule-msg", err.message);
   }
 }
 
@@ -248,7 +307,7 @@ function renderPeers(peers, server) {
         const line = document.createElement("div");
         line.className = "cell-note";
         const suffix = rule.state === "offline" ? "（离线）" : "";
-        line.textContent = `${rule.name} · ${rule.proto || "tcp"} · 端口 ${rule.listen}${suffix}`;
+        line.textContent = `${rule.name} · ${rule.proto || "tcp"} · 端口 ${listenText(rule)}${suffix}`;
         rulesTd.appendChild(line);
       }
     }
@@ -261,7 +320,7 @@ function renderPeers(peers, server) {
       for (const rule of rules) {
         const line = document.createElement("div");
         line.className = "cell-note mono";
-        line.textContent = `${host || "服务端"}:${rule.listen}`;
+        line.textContent = `${host || "服务端"}:${listenText(rule)}`;
         addrTd.appendChild(line);
       }
     }
@@ -422,10 +481,14 @@ $("rule-form").addEventListener("submit", async (event) => {
       target: $("r-target").value.trim(),
       visibility,
       visible_to: visibleTo,
+      bandwidth_mbps: Number($("r-bandwidth").value) || 0,
+      max_conns: Number($("r-maxconns").value) || 0,
     });
     $("r-name").value = "";
     $("r-listen").value = "";
     $("r-target").value = "";
+    $("r-bandwidth").value = "";
+    $("r-maxconns").value = "";
     $("r-visible-to").value = "";
     $("r-visibility").value = "all";
     $("r-visible-wrap").style.display = "none";
@@ -582,6 +645,22 @@ $("peer-search").addEventListener("input", (e) => {
 $("r-visibility").addEventListener("change", (e) => {
   $("r-visible-wrap").style.display = e.target.value === "nodes" ? "flex" : "none";
 });
+$("rule-select-all").addEventListener("change", (event) => {
+  const rules = state.status ? state.status.rules || [] : [];
+  const q = state.ruleQuery.trim().toLowerCase();
+  for (const rule of rules) {
+    if (q) {
+      const hay = [rule.name, rule.proto, rule.listen, rule.target, limitText(rule), visibilityText(rule)]
+        .join(" ")
+        .toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+    if (event.target.checked) state.selectedRules.add(rule.name);
+    else state.selectedRules.delete(rule.name);
+  }
+  renderRules(rules);
+});
+$("batch-delete").addEventListener("click", batchDeleteRules);
 $("btn-check").addEventListener("click", loadUpdate);
 $("btn-update").addEventListener("click", applyUpdate);
 $("btn-autostart").addEventListener("click", toggleAutostart);

@@ -299,10 +299,16 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 			if err := s.sendStatus(cc, msg.NodeID, statuses); err != nil {
 				return
 			}
-			if len(ops) > 0 {
-				if err := cc.send(proto.TypeRulesSync, proto.RulesSync{Rules: rules}); err != nil {
+			// 若服务端为留空端口分配了实际端口，或有待同步规则已应用，需把含实际端口的
+			// 完整规则列表回补客户端落盘，保证重启后端口不变。
+			allocated := s.tunnels.RuleSpecs(msg.NodeID)
+			if tunnel.HasAutoPort(rules) || len(ops) > 0 {
+				if err := cc.send(proto.TypeRulesSync, proto.RulesSync{Rules: allocated}); err != nil {
 					return
 				}
+			}
+			if err := s.reg.SetPublish(msg.NodeID, allocated); err != nil {
+				s.log.Warn("更新节点规则快照失败", "node", msg.NodeID, "err", err)
 			}
 			if reused, owner, sync := s.noteSeedUse(usedToken, msg.NodeID, msg.Publish); reused && len(sync) > 0 {
 				// 同一密码换设备接入：把原节点的转发规则同步给新设备（双方都保持在线）。
@@ -320,11 +326,13 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 					s.log.Warn("按接入密码同步规则失败", "node", msg.NodeID, "err", err)
 				} else {
 					_ = s.sendStatus(cc, msg.NodeID, statuses)
-					if err := s.reg.SetPublish(msg.NodeID, sync); err != nil {
-						s.log.Warn("更新节点规则快照失败", "node", msg.NodeID, "err", err)
-					}
 				}
-				if err := cc.send(proto.TypeRulesSync, proto.RulesSync{Rules: sync}); err != nil {
+				// 用服务端分配后的实际规则回补落盘（含自动分配端口）。
+				synced := s.tunnels.RuleSpecs(msg.NodeID)
+				if err := s.reg.SetPublish(msg.NodeID, synced); err != nil {
+					s.log.Warn("更新节点规则快照失败", "node", msg.NodeID, "err", err)
+				}
+				if err := cc.send(proto.TypeRulesSync, proto.RulesSync{Rules: synced}); err != nil {
 					return
 				}
 				s.log.Info("已按接入密码同步原节点配置", "owner", owner, "node", msg.NodeID, "rules", len(sync))
@@ -435,6 +443,27 @@ func (s *Server) SetRuleVisibility(nodeID, name, visibility string, visibleTo []
 	return nil
 }
 
+// RuleSpecs 返回节点当前的转发规则（在线时取隧道实际规则，含自动分配端口），
+// 以及节点是否在线。批量修改前用它取「现有规则」再合并字段。
+func (s *Server) RuleSpecs(nodeID string) ([]proto.PublishRule, bool, error) {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		return nil, false, errors.New("缺少节点 ID")
+	}
+	n, ok := s.reg.Get(nodeID)
+	if !ok {
+		return nil, false, fmt.Errorf("节点 %s 不存在", nodeID)
+	}
+	online := s.connFor(nodeID) != nil
+	current := n.Publish
+	if online {
+		if specs := s.tunnels.RuleSpecs(nodeID); specs != nil {
+			current = specs
+		}
+	}
+	return append([]proto.PublishRule(nil), current...), online, nil
+}
+
 // ApplyRuleChange 对指定节点增删改一条规则；在线节点立即生效并下发落盘，
 // 离线节点写入待同步队列，下次注册时应用。
 func (s *Server) ApplyRuleChange(nodeID string, op pending.Op) ([]proto.PublishRule, bool, error) {
@@ -479,6 +508,8 @@ func (s *Server) ApplyRuleChange(nodeID string, op pending.Op) ([]proto.PublishR
 	if err != nil {
 		return nil, true, err
 	}
+	// 采用服务端分配后的实际规则（含自动分配端口），用于落盘、回补与返回前端。
+	final = s.tunnels.RuleSpecs(nodeID)
 	if err := s.reg.SetPublish(nodeID, final); err != nil {
 		return nil, true, err
 	}

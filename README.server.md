@@ -60,7 +60,7 @@ mtun server -c server.yaml
 | --- | --- |
 | `10000/tcp` | 控制面（客户端接入），必须公网可达 |
 | `10004/tcp` | 控制台，默认仅本机 |
-| `10100-10999/tcp` | 客户端发布端口范围（`publish.port_range` 可改） |
+| `10010-20000/tcp` | 自动分配端口段（`publish.port_range` 可改）；手动填写的端口不受此段限制 |
 
 云服务器安全组需要放行 `10000` 与用到的发布端口。
 
@@ -141,6 +141,10 @@ sudo mtun update -c /opt/mtun/configs/server.yaml
 
 或使用控制台「版本更新」一键升级。升级只替换程序，保留配置、密码与规则。
 
+配置与状态可用 `mtun backup -c server.yaml -o server-backup.json` 导出，
+`mtun restore -c server.yaml -f server-backup.json` 恢复（需重启服务生效）；
+控制台「备份与恢复」页也能下载/上传同一个文件，恢复需要 PIN。
+
 ```bash
 sudo bash install.sh -u          # Linux 卸载
 powershell -File .\install.ps1 -Uninstall   # Windows 卸载
@@ -163,7 +167,7 @@ powershell -File .\install.ps1 -Uninstall   # Windows 卸载
 检查「允许无密码申请接入」是否被关闭；申请只保留 10 分钟；服务端日志会记录 `join request queued`。
 
 **端口发布后访问不通**
-确认规则在客户端侧存在且运行中、端口在 `publish.port_range` 内、防火墙/安全组已放行。
+确认规则在客户端侧存在且运行中、端口已监听（留空时在自动分配段内）、防火墙/安全组已放行。
 
 ---
 

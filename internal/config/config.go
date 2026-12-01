@@ -65,6 +65,8 @@ type Overlay struct {
 }
 
 type Publish struct {
+	// PortRange 是服务端自动分配公网端口时使用的端口段（默认 10010-20000）。
+	// 用户显式填写的端口不受此段限制，但仍需在 10000-65535 内。
 	PortRange string              `yaml:"port_range"`
 	Rules     []proto.PublishRule `yaml:"rules"`
 }
@@ -348,14 +350,21 @@ func ValidateRule(rule proto.PublishRule) error {
 	default:
 		return fmt.Errorf("仅支持 tcp/http，当前为 %q", rule.Proto)
 	}
-	if rule.Listen < 10000 || rule.Listen > 65535 {
-		return fmt.Errorf("公网端口需在 10000-65535")
+	// Listen==0 表示留空，由服务端在 10010-20000 内自动分配；显式指定需在 10000-65535。
+	if rule.Listen != 0 && (rule.Listen < 10000 || rule.Listen > 65535) {
+		return fmt.Errorf("公网端口需在 10000-65535，或留空由服务端自动分配")
 	}
 	if rule.Target == "" {
 		return fmt.Errorf("内网目标不能为空")
 	}
 	if _, _, err := net.SplitHostPort(rule.Target); err != nil {
 		return fmt.Errorf("内网目标需为 host:port：%w", err)
+	}
+	if rule.BandwidthMbps < 0 {
+		return fmt.Errorf("带宽上限不能为负数")
+	}
+	if rule.MaxConns < 0 {
+		return fmt.Errorf("并发上限不能为负数")
 	}
 	if _, _, err := NormalizeVisibility(rule.Visibility, rule.VisibleTo); err != nil {
 		return err
@@ -386,7 +395,7 @@ func (c *Config) applyDefaults(want Role) {
 		c.Overlay.ServerIP = "100.64.0.1"
 	}
 	if c.Publish.PortRange == "" {
-		c.Publish.PortRange = "10100-10999"
+		c.Publish.PortRange = "10010-20000"
 	}
 	switch want {
 	case RoleServer:

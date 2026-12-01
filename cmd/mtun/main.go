@@ -26,6 +26,7 @@ import (
 	"mtun/internal/adminapi"
 	"mtun/internal/app"
 	"mtun/internal/autostart"
+	"mtun/internal/backup"
 	"mtun/internal/config"
 	"mtun/internal/platform"
 	"mtun/internal/selfupdate"
@@ -103,6 +104,12 @@ func run(args []string, logger *slog.Logger) error {
 	case "rule":
 		return runRule(args[1:])
 
+	case "backup":
+		return runBackup(args[1:])
+
+	case "restore":
+		return runRestore(args[1:])
+
 	case "web":
 		fs := flag.NewFlagSet("web", flag.ExitOnError)
 		url := fs.String("url", "http://127.0.0.1:10004/", "控制台地址")
@@ -168,9 +175,13 @@ func usage() {
   mtun kick    -id 节点ID [-ban 60s] [-c 服务端配置]    强制下线并临时封禁该节点
   mtun connect -server host:port [-key 接入密码] [-c 客户端配置]
                                                无 key 时自动向服务端申请接入
-  mtun rule add -name 名称 -listen 10101 -target 127.0.0.1:5000 [-proto tcp] [-c 客户端配置]
+  mtun rule add -name 名称 -listen 10101 -target 127.0.0.1:5000 [-proto tcp] [-bandwidth 10] [-max-conns 20] [-c 客户端配置]
   mtun rule list   [-c 客户端配置]
   mtun rule delete -name 名称 [-c 客户端配置]
+
+备份与恢复（服务端/客户端通用）:
+  mtun backup  -c 配置文件 -o 备份文件     导出配置、密码与运行状态
+  mtun restore -c 配置文件 -f 备份文件     覆盖恢复；需重启服务才生效
 
 其他:
   mtun default server|client          输出默认配置（安装脚本使用）
@@ -773,6 +784,117 @@ func promptPassword(label string) (string, error) {
 	return strings.TrimSpace(string(data)), nil
 }
 
+// resolveRole 解析目标角色：优先 -role 参数，其次读取配置文件里的 role。
+func resolveRole(flagValue, cfgPath string) (config.Role, error) {
+	switch strings.ToLower(strings.TrimSpace(flagValue)) {
+	case "server":
+		return config.RoleServer, nil
+	case "client":
+		return config.RoleClient, nil
+	case "":
+	default:
+		return "", fmt.Errorf("角色只能是 server 或 client，当前为 %q", flagValue)
+	}
+	role, err := backup.ConfigRole(cfgPath)
+	if err != nil {
+		return "", fmt.Errorf("无法确定角色（%v），请用 -role server|client 指定", err)
+	}
+	return role, nil
+}
+
+// resolveRestoreRole 在配置文件可能尚不存在时也能确定角色：
+// 优先 -role，其次本地配置，最后采用备份文件记录的角色。
+func resolveRestoreRole(flagValue, cfgPath, archiveRole string) (config.Role, error) {
+	if strings.TrimSpace(flagValue) != "" {
+		return resolveRole(flagValue, cfgPath)
+	}
+	if role, err := backup.ConfigRole(cfgPath); err == nil {
+		return role, nil
+	}
+	switch archiveRole {
+	case string(config.RoleServer):
+		return config.RoleServer, nil
+	case string(config.RoleClient):
+		return config.RoleClient, nil
+	}
+	return "", fmt.Errorf("备份文件角色 %q 无法识别，请用 -role server|client 指定", archiveRole)
+}
+
+// runBackup 把配置与同目录状态文件打包成一个 JSON 备份（服务端与客户端通用）。
+func runBackup(args []string) error {
+	fs := flag.NewFlagSet("backup", flag.ExitOnError)
+	cfgPath := fs.String("c", "", "配置文件路径，如 configs/server.example.yaml")
+	out := fs.String("o", "", "备份输出文件，如 mtun-server-backup.json")
+	role := fs.String("role", "", "角色：server 或 client；默认读取配置文件中的 role")
+	_ = fs.Parse(args)
+
+	if strings.TrimSpace(*cfgPath) == "" {
+		return errors.New("请用 -c 指定配置文件，如 -c configs/server.example.yaml")
+	}
+	if strings.TrimSpace(*out) == "" {
+		return errors.New("请用 -o 指定备份输出文件，如 -o backup.json")
+	}
+	want, err := resolveRole(*role, *cfgPath)
+	if err != nil {
+		return err
+	}
+	ar, err := backup.Export(*cfgPath, want)
+	if err != nil {
+		return err
+	}
+	data, err := backup.Encode(ar)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(*out, data, 0o600); err != nil {
+		return fmt.Errorf("写入备份文件: %w", err)
+	}
+	fmt.Printf("已备份 %d 个文件到 %s（角色 %s）\n", ar.FileCount(), *out, ar.Role)
+	for _, name := range ar.Names() {
+		fmt.Println("  -", name)
+	}
+	fmt.Println("备份包含接入密码等信息，请按密码同等级别保管")
+	return nil
+}
+
+// runRestore 用备份文件覆盖当前配置与状态，需重启服务后生效。
+func runRestore(args []string) error {
+	fs := flag.NewFlagSet("restore", flag.ExitOnError)
+	cfgPath := fs.String("c", "", "配置文件路径，如 configs/server.example.yaml")
+	file := fs.String("f", "", "备份文件")
+	role := fs.String("role", "", "角色：server 或 client；默认按本地配置或备份文件判断")
+	_ = fs.Parse(args)
+
+	if strings.TrimSpace(*cfgPath) == "" {
+		return errors.New("请用 -c 指定配置文件，如 -c configs/server.example.yaml")
+	}
+	if strings.TrimSpace(*file) == "" {
+		return errors.New("请用 -f 指定备份文件")
+	}
+	data, err := os.ReadFile(*file)
+	if err != nil {
+		return fmt.Errorf("读取备份文件: %w", err)
+	}
+	ar, err := backup.Decode(data)
+	if err != nil {
+		return err
+	}
+	want, err := resolveRestoreRole(*role, *cfgPath, ar.Role)
+	if err != nil {
+		return err
+	}
+	names, err := backup.Restore(*cfgPath, want, ar)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("已从 %s 恢复 %d 个文件（角色 %s）\n", *file, len(names), ar.Role)
+	for _, name := range names {
+		fmt.Println("  -", name)
+	}
+	fmt.Println("请重启服务使恢复的配置生效")
+	return nil
+}
+
 func runRule(args []string) error {
 	if len(args) == 0 {
 		return errors.New("用法: mtun rule add|list|delete ...")
@@ -794,18 +916,26 @@ func runRuleAdd(args []string) error {
 	opts := targetFlags(fs)
 	name := fs.String("name", "", "规则名称")
 	proto := fs.String("proto", "tcp", "协议：tcp 或 http")
-	listen := fs.Int("listen", 0, "服务端公网端口（10000-65535）")
+	listen := fs.Int("listen", 0, "服务端公网端口（10000-65535；留空或 0 由服务端自动分配，默认段 10010-20000）")
 	target := fs.String("target", "", "内网目标，如 127.0.0.1:5000")
+	bandwidth := fs.Int("bandwidth", 0, "规则级共享带宽上限（Mbps），0 表示不限速")
+	maxConns := fs.Int("max-conns", 0, "规则级最大并发连接数，0 表示不限制")
 	_ = fs.Parse(args)
 
 	if strings.TrimSpace(*name) == "" {
 		return errors.New("必须用 -name 指定规则名称")
 	}
-	if *listen < 10000 || *listen > 65535 {
-		return errors.New("公网端口需在 10000-65535")
+	if *listen != 0 && (*listen < 10000 || *listen > 65535) {
+		return errors.New("公网端口需在 10000-65535，或留空（0）由服务端自动分配")
 	}
 	if strings.TrimSpace(*target) == "" {
 		return errors.New("必须用 -target 指定内网目标，如 127.0.0.1:5000")
+	}
+	if *bandwidth < 0 {
+		return errors.New("带宽上限不能为负数")
+	}
+	if *maxConns < 0 {
+		return errors.New("并发上限不能为负数")
 	}
 	_, api, err := opts.resolve()
 	if err != nil {
@@ -814,11 +944,22 @@ func runRuleAdd(args []string) error {
 	ctx, cancel := requestContext()
 	defer cancel()
 
-	rule := adminapi.Rule{Name: *name, Proto: *proto, Listen: *listen, Target: *target}
+	rule := adminapi.Rule{
+		Name:          *name,
+		Proto:         *proto,
+		Listen:        *listen,
+		Target:        *target,
+		BandwidthMbps: *bandwidth,
+		MaxConns:      *maxConns,
+	}
 	if err := api.AddRule(ctx, rule); err != nil {
 		return err
 	}
-	fmt.Printf("已添加规则 %s：公网 %d -> %s，可用 mtun rule list 确认状态\n", *name, *listen, *target)
+	listenText := fmt.Sprintf("%d", *listen)
+	if *listen == 0 {
+		listenText = "自动分配"
+	}
+	fmt.Printf("已添加规则 %s：公网 %s -> %s，可用 mtun rule list 确认状态\n", *name, listenText, *target)
 	return nil
 }
 

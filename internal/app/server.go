@@ -30,7 +30,19 @@ func RunServer(ctx context.Context, cfg *config.Config, cfgPath string, log *slo
 
 	reg := state.New(cfg.Overlay.ServerIP, cfg.Overlay.CIDR)
 	tunnels := tunnel.NewManager(log, cfg.Publish.PortRange)
+	// 本地发布规则直接监听端口，对 Manager 不可见；登记后自动分配才会避开它们。
+	localPorts := make([]int, 0, len(cfg.Publish.Rules))
+	for _, rule := range cfg.Publish.Rules {
+		localPorts = append(localPorts, rule.Listen)
+	}
+	tunnels.SetReservedPorts(localPorts)
+	if err := tunnels.SetTrafficPath(cfgPath + ".traffic.json"); err != nil {
+		// 持久化文件损坏不应阻塞服务启动：记录告警后从空统计开始。
+		log.Warn("加载流量统计失败，将从空统计开始", "err", err)
+	}
 	ctl := control.NewServer(cfg.Control, joinSeed, cfgPath, reg, tunnels, log)
+	// 访问策略（配额/带宽）以服务端 access 存储为权威来源，转发路径据此强制。
+	tunnels.SetPolicyProvider(ctl.AccessPolicy)
 	webSrv, err := web.New(cfg, reg, tunnels, ctl, version.Version, cfgPath, log)
 	if err != nil {
 		return err

@@ -109,7 +109,7 @@ mtun rule list -c client.yaml
 mtun rule delete -c client.yaml -name web
 ```
 
-之后访问 `http://服务端IP:10180` 即到达本机 80 端口。端口需在服务端 `publish.port_range`（默认 `10100-10999`）内，并由服务端防火墙放行。
+之后访问 `http://服务端IP:10180` 即到达本机 80 端口。端口留空时由服务端自动分配（默认段 `10010-20000`），手动填写可填 10000-65535；公网访问仍需服务端防火墙放行。
 
 常见用法：
 
@@ -128,7 +128,7 @@ mtun rule delete -c client.yaml -name web
 | --- | --- |
 | 概览 | 连接状态、节点 ID、覆盖 IP、连接时长、规则状态 |
 | 服务端 | 服务端地址与接入密码（留空密码 = 申请接入） |
-| 端口转发 | 增删改本机发布规则 |
+| 端口转发 | 增删改本机发布规则；勾选后可批量删除 |
 | 网络 | 可见的其他节点与共享规则 |
 | 版本更新 | 一键升级并自动重启 |
 
@@ -142,6 +142,8 @@ mtun watch   -c client.yaml        # 实时刷新
 mtun connect -c client.yaml -server 1.2.3.4:10000 [-key 密码]
 mtun rule add|list|delete -c client.yaml ...
 mtun passwd  -c client.yaml        # 本机面板登录密码
+mtun backup  -c client.yaml -o client-backup.json   # 导出配置与接入密码
+mtun restore -c client.yaml -f client-backup.json   # 覆盖恢复，重启后生效
 mtun update  [-check] -c client.yaml
 mtun version
 ```

@@ -40,14 +40,16 @@ type Status struct {
 }
 
 type RuleStatus struct {
-	Name       string   `json:"name"`
-	Proto      string   `json:"proto"`
-	Listen     int      `json:"listen"`
-	Target     string   `json:"target"`
-	State      string   `json:"state"`
-	Message    string   `json:"message,omitempty"`
-	Visibility string   `json:"visibility"`
-	VisibleTo  []string `json:"visible_to,omitempty"`
+	Name          string   `json:"name"`
+	Proto         string   `json:"proto"`
+	Listen        int      `json:"listen"`
+	Target        string   `json:"target"`
+	State         string   `json:"state"`
+	Message       string   `json:"message,omitempty"`
+	Visibility    string   `json:"visibility"`
+	VisibleTo     []string `json:"visible_to,omitempty"`
+	BandwidthMbps int      `json:"bandwidth_mbps,omitempty"`
+	MaxConns      int      `json:"max_conns,omitempty"`
 }
 
 // Agent 监管客户端与服务端的连接：配置变化后持久化并重连。
@@ -368,7 +370,8 @@ func (a *Agent) AddRule(rule proto.PublishRule) error {
 		if r.Name == rule.Name {
 			return fmt.Errorf("规则名称 %q 已存在", rule.Name)
 		}
-		if r.Listen == rule.Listen {
+		// Listen==0 表示留空待服务端自动分配，不参与本地端口冲突判断。
+		if r.Listen != 0 && rule.Listen != 0 && r.Listen == rule.Listen {
 			return fmt.Errorf("公网端口 %d 已被规则 %q 使用", rule.Listen, r.Name)
 		}
 	}
@@ -413,6 +416,44 @@ func (a *Agent) DeleteRule(name string) error {
 	a.log.Info("转发规则已删除", "name", name)
 	a.trigger()
 	return nil
+}
+
+// DeleteRules 批量删除本机转发规则：只落盘一次并重连一次。
+func (a *Agent) DeleteRules(names []string) (int, error) {
+	want := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if name = strings.TrimSpace(name); name != "" {
+			want[name] = struct{}{}
+		}
+	}
+	if len(want) == 0 {
+		return 0, fmt.Errorf("请至少选择一条规则")
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	kept := make([]proto.PublishRule, 0, len(a.cfg.Publish.Rules))
+	removed := 0
+	for _, r := range a.cfg.Publish.Rules {
+		if _, ok := want[r.Name]; ok {
+			removed++
+			continue
+		}
+		kept = append(kept, r)
+	}
+	if removed == 0 {
+		return 0, fmt.Errorf("选中的规则已不存在，请刷新后重试")
+	}
+	prev := a.cfg.Publish.Rules
+	a.cfg.Publish.Rules = kept
+	if err := config.Save(a.cfgPath, a.cfg); err != nil {
+		a.cfg.Publish.Rules = prev
+		return 0, err
+	}
+	a.log.Info("转发规则已批量删除", "removed", removed)
+	a.trigger()
+	return removed, nil
 }
 
 // SetRuleVisibility 修改本机规则的可见范围并落盘，随后重连让服务端刷新 peers。
@@ -479,14 +520,16 @@ func (a *Agent) Snapshot() Status {
 
 	for _, spec := range a.cfg.Publish.Rules {
 		view := RuleStatus{
-			Name:       spec.Name,
-			Proto:      spec.Proto,
-			Listen:     spec.Listen,
-			Target:     spec.Target,
-			State:      proto.RulePending,
-			Message:    "未连接服务端",
-			Visibility: spec.VisibilityMode(),
-			VisibleTo:  append([]string(nil), spec.VisibleTo...),
+			Name:          spec.Name,
+			Proto:         spec.Proto,
+			Listen:        spec.Listen,
+			Target:        spec.Target,
+			State:         proto.RulePending,
+			Message:       "未连接服务端",
+			Visibility:    spec.VisibilityMode(),
+			VisibleTo:     append([]string(nil), spec.VisibleTo...),
+			BandwidthMbps: spec.BandwidthMbps,
+			MaxConns:      spec.MaxConns,
 		}
 		if a.up {
 			view.Message = "等待服务端确认"

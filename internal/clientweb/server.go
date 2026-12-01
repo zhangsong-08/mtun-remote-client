@@ -84,6 +84,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/api/server", s.handleServer)
 	mux.HandleFunc("/api/rules", s.handleRule)
 	mux.HandleFunc("/api/rules/delete", s.handleDeleteRule)
+	mux.HandleFunc("/api/rules/batch", s.handleRuleBatch)
 	mux.HandleFunc("/api/rules/visibility", s.handleRuleVisibility)
 	mux.HandleFunc("/api/autostart", s.handleAutostart)
 	mux.HandleFunc("/api/update", s.handleUpdate)
@@ -260,12 +261,14 @@ func (s *Server) handleServer(w http.ResponseWriter, r *http.Request) {
 }
 
 type ruleReq struct {
-	Name       string   `json:"name"`
-	Proto      string   `json:"proto"`
-	Listen     int      `json:"listen"`
-	Target     string   `json:"target"`
-	Visibility string   `json:"visibility"`
-	VisibleTo  []string `json:"visible_to"`
+	Name          string   `json:"name"`
+	Proto         string   `json:"proto"`
+	Listen        int      `json:"listen"`
+	Target        string   `json:"target"`
+	Visibility    string   `json:"visibility"`
+	VisibleTo     []string `json:"visible_to"`
+	BandwidthMbps int      `json:"bandwidth_mbps"`
+	MaxConns      int      `json:"max_conns"`
 }
 
 func (s *Server) handleRule(w http.ResponseWriter, r *http.Request) {
@@ -278,12 +281,14 @@ func (s *Server) handleRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rule := proto.PublishRule{
-		Name:       req.Name,
-		Proto:      req.Proto,
-		Listen:     req.Listen,
-		Target:     req.Target,
-		Visibility: req.Visibility,
-		VisibleTo:  req.VisibleTo,
+		Name:          req.Name,
+		Proto:         req.Proto,
+		Listen:        req.Listen,
+		Target:        req.Target,
+		Visibility:    req.Visibility,
+		VisibleTo:     req.VisibleTo,
+		BandwidthMbps: req.BandwidthMbps,
+		MaxConns:      req.MaxConns,
 	}
 	if err := s.ag.AddRule(rule); err != nil {
 		webx.WriteError(w, http.StatusBadRequest, err)
@@ -332,6 +337,26 @@ func (s *Server) handleDeleteRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	webx.WriteJSON(w, map[string]bool{"ok": true})
+}
+
+// handleRuleBatch 批量删除本机规则；只落盘一次并重连一次。
+func (s *Server) handleRuleBatch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Names []string `json:"names"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	removed, err := s.ag.DeleteRules(req.Names)
+	if err != nil {
+		webx.WriteError(w, http.StatusBadRequest, err)
+		return
+	}
+	webx.WriteJSON(w, map[string]any{"ok": true, "removed": removed})
 }
 
 // decodeJSON 限制请求体大小并要求 application/json，避免跨站表单直接提交。

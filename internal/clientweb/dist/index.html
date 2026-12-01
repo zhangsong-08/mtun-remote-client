@@ -119,10 +119,16 @@
               </select>
             </label>
             <label>公网端口
-              <input id="r-listen" type="number" min="10000" max="65535" placeholder="10101" required>
+              <input id="r-listen" type="number" min="10000" max="65535" placeholder="留空自动分配（默认 10010-20000）">
             </label>
             <label>内网目标
               <input id="r-target" placeholder="127.0.0.1:5000" autocomplete="off" required>
+            </label>
+            <label>带宽上限（Mbps）
+              <input id="r-bandwidth" type="number" min="0" step="1" placeholder="0 = 不限速">
+            </label>
+            <label>并发上限
+              <input id="r-maxconns" type="number" min="0" step="1" placeholder="0 = 不限制">
             </label>
             <label>可见范围
               <select id="r-visibility">
@@ -144,14 +150,22 @@
             <span class="spacer"></span>
             <span class="muted" id="rule-count"></span>
           </div>
+          <div class="toolbar batch-bar">
+            <span class="muted" id="rule-selected">已选 0 条</span>
+            <button type="button" class="btn danger sm" id="batch-delete">删除选中</button>
+            <span class="spacer"></span>
+            <span class="muted">删除后服务端会立即停止对应端口</span>
+          </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
+                  <th class="col-check"><input type="checkbox" id="rule-select-all" aria-label="全选"></th>
                   <th>名称</th>
                   <th>协议</th>
                   <th>公网端口</th>
                   <th>内网目标</th>
+                  <th>限速 / 并发</th>
                   <th>可见范围</th>
                   <th>状态</th>
                   <th>操作</th>

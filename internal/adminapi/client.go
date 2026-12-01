@@ -37,12 +37,14 @@ type ClientStatus struct {
 }
 
 type Rule struct {
-	Name    string `json:"name"`
-	Proto   string `json:"proto"`
-	Listen  int    `json:"listen"`
-	Target  string `json:"target"`
-	State   string `json:"state"`
-	Message string `json:"message"`
+	Name          string `json:"name"`
+	Proto         string `json:"proto"`
+	Listen        int    `json:"listen"`
+	Target        string `json:"target"`
+	State         string `json:"state"`
+	Message       string `json:"message"`
+	BandwidthMbps int    `json:"bandwidth_mbps,omitempty"`
+	MaxConns      int    `json:"max_conns,omitempty"`
 }
 
 type ServerStatus struct {
@@ -99,10 +101,12 @@ func (c *Client) SetServer(ctx context.Context, server, key string) error {
 
 func (c *Client) AddRule(ctx context.Context, rule Rule) error {
 	return c.post(ctx, "/api/rules", map[string]any{
-		"name":   rule.Name,
-		"proto":  rule.Proto,
-		"listen": rule.Listen,
-		"target": rule.Target,
+		"name":           rule.Name,
+		"proto":          rule.Proto,
+		"listen":         rule.Listen,
+		"target":         rule.Target,
+		"bandwidth_mbps": rule.BandwidthMbps,
+		"max_conns":      rule.MaxConns,
 	})
 }
 

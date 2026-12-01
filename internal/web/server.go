@@ -142,11 +142,16 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/api/join/requests", s.handleJoinRequests)
 	mux.HandleFunc("/api/password/alerts", s.handlePasswordAlerts)
 	mux.HandleFunc("/api/rules/visibility", s.handleRuleVisibility)
+	mux.HandleFunc("/api/rules/batch", s.handleRuleBatch)
+	mux.HandleFunc("/api/sessions", s.handleSessions)
+	mux.HandleFunc("/api/sessions/close", s.handleSessionClose)
+	mux.HandleFunc("/api/usage/history", s.handleUsageHistory)
 	mux.HandleFunc("/api/system", s.handleSystem)
 	mux.HandleFunc("/api/panel", s.handlePanel)
 	mux.HandleFunc("/api/panel/restart", s.handlePanelRestart)
 	mux.HandleFunc("/api/panel/secure", s.handlePanelSecure)
 	mux.HandleFunc("/api/pin", s.handlePIN)
+	mux.HandleFunc("/api/backup", s.handleBackup)
 	mux.HandleFunc("/api/autostart", s.handleAutostart)
 	mux.HandleFunc("/api/update", s.handleUpdate)
 	mux.HandleFunc("/", s.handleIndex)
@@ -356,7 +361,36 @@ type nodeView struct {
 	HasPassword     bool               `json:"has_password"`
 	PasswordUpdated string             `json:"password_updated_at,omitempty"`
 	Access          access.Policy      `json:"access"`
+	Usage           usageView          `json:"usage"`
 	Rules           []proto.RuleStatus `json:"rules"`
+}
+
+// usageView 是节点流量用量的展示形态（MB），Exceeded 表示已达配额、新连接会被拒绝。
+type usageView struct {
+	DayMB    float64 `json:"day_mb"`
+	WeekMB   float64 `json:"week_mb"`
+	MonthMB  float64 `json:"month_mb"`
+	TotalMB  float64 `json:"total_mb"`
+	Exceeded bool    `json:"exceeded"`
+}
+
+func bytesToMB(n int64) float64 {
+	return float64(n) / (1024 * 1024)
+}
+
+// nodeUsageView 汇总节点的周期用量与超限状态。
+func (s *Server) nodeUsageView(id string, policy access.Policy) usageView {
+	if s.tunnels == nil {
+		return usageView{}
+	}
+	u := s.tunnels.Usage(id)
+	return usageView{
+		DayMB:    bytesToMB(u.DayBytes),
+		WeekMB:   bytesToMB(u.WeeklyBytes),
+		MonthMB:  bytesToMB(u.MonthlyBytes),
+		TotalMB:  bytesToMB(u.TotalBytes),
+		Exceeded: tunnel.QuotaExceeded(u, policy),
+	}
 }
 
 func (s *Server) handleKick(w http.ResponseWriter, r *http.Request) {
@@ -559,6 +593,7 @@ func (s *Server) handleNodes(w http.ResponseWriter, _ *http.Request) {
 			Publish:         len(n.Publish),
 			LastSeenSeconds: int64(now.Sub(n.LastSeen).Seconds()),
 			Access:          policy,
+			Usage:           s.nodeUsageView(n.ID, policy),
 			Rules:           s.nodeRules(n),
 		}
 		if policy.Permanent {
@@ -595,14 +630,16 @@ func (s *Server) nodeRules(n state.Node) []proto.RuleStatus {
 			msg = "节点离线，规则未生效"
 		}
 		out = append(out, proto.RuleStatus{
-			Name:       p.Name,
-			Proto:      p.Proto,
-			Listen:     p.Listen,
-			Target:     p.Target,
-			State:      st,
-			Message:    msg,
-			Visibility: p.VisibilityMode(),
-			VisibleTo:  append([]string(nil), p.VisibleTo...),
+			Name:          p.Name,
+			Proto:         p.Proto,
+			Listen:        p.Listen,
+			Target:        p.Target,
+			State:         st,
+			Message:       msg,
+			Visibility:    p.VisibilityMode(),
+			VisibleTo:     append([]string(nil), p.VisibleTo...),
+			BandwidthMbps: p.BandwidthMbps,
+			MaxConns:      p.MaxConns,
 		})
 	}
 	return out

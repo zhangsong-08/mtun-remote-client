@@ -315,13 +315,17 @@ func (s *Server) handleNodeAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		ID         string          `json:"id"`
-		BanSeconds int             `json:"ban_seconds"`
-		Permanent  bool            `json:"permanent"`
-		Daily      []access.Window `json:"daily"`
-		AllowCIDRs []string        `json:"allow_cidrs"`
-		DenyCIDRs  []string        `json:"deny_cidrs"`
-		AllowOS    []string        `json:"allow_os"`
+		ID             string          `json:"id"`
+		BanSeconds     int             `json:"ban_seconds"`
+		Permanent      bool            `json:"permanent"`
+		Daily          []access.Window `json:"daily"`
+		AllowCIDRs     []string        `json:"allow_cidrs"`
+		DenyCIDRs      []string        `json:"deny_cidrs"`
+		AllowOS        []string        `json:"allow_os"`
+		QuotaDailyMB   int64           `json:"quota_daily_mb"`
+		QuotaWeeklyMB  int64           `json:"quota_weekly_mb"`
+		QuotaMonthlyMB int64           `json:"quota_monthly_mb"`
+		BandwidthMbps  int             `json:"bandwidth_mbps"`
 	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		webx.WriteError(w, http.StatusBadRequest, err)
@@ -337,11 +341,15 @@ func (s *Server) handleNodeAccess(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	policy := access.Policy{
-		Permanent: req.Permanent,
-		Daily:     cleanWindows(req.Daily),
-		AllowCIDR: cleanList(req.AllowCIDRs),
-		DenyCIDR:  cleanList(req.DenyCIDRs),
-		AllowOS:   cleanList(req.AllowOS),
+		Permanent:      req.Permanent,
+		Daily:          cleanWindows(req.Daily),
+		AllowCIDR:      cleanList(req.AllowCIDRs),
+		DenyCIDR:       cleanList(req.DenyCIDRs),
+		AllowOS:        cleanList(req.AllowOS),
+		QuotaDailyMB:   req.QuotaDailyMB,
+		QuotaWeeklyMB:  req.QuotaWeeklyMB,
+		QuotaMonthlyMB: req.QuotaMonthlyMB,
+		BandwidthMbps:  req.BandwidthMbps,
 	}
 	if req.Permanent {
 		policy.Until = time.Time{}

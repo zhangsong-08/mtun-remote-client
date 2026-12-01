@@ -5,7 +5,9 @@ package access
 
 import (
 	"net/netip"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -102,6 +104,10 @@ func TestPolicyValidate(t *testing.T) {
 		{AllowCIDR: []string{"not-an-ip"}},
 		{DenyCIDR: []string{"1.2.3.4/99"}},
 		{AllowOS: []string{"plan9"}},
+		{QuotaDailyMB: -1},
+		{QuotaWeeklyMB: -1},
+		{QuotaMonthlyMB: -1},
+		{BandwidthMbps: -1},
 	} {
 		if err := p.Validate(); err == nil {
 			t.Fatalf("期望校验失败: %+v", p)
@@ -143,5 +149,59 @@ func TestParsePrefixBareIP(t *testing.T) {
 	}
 	if !p.Contains(netip.MustParseAddr("1.2.3.4")) || p.Bits() != 32 {
 		t.Fatalf("裸 IP 应转为 /32: %v", p)
+	}
+}
+
+func TestPolicyQuotaBandwidthPersistence(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.access.json")
+	s, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Policy{
+		QuotaDailyMB:   100,
+		QuotaWeeklyMB:  500,
+		QuotaMonthlyMB: 2000,
+		BandwidthMbps:  10,
+	}
+	if err := s.Set("n1", p); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"quota_daily_mb", "quota_weekly_mb", "quota_monthly_mb", "bandwidth_mbps"} {
+		if !strings.Contains(string(data), key) {
+			t.Fatalf("access.json 缺少字段 %s", key)
+		}
+	}
+	s2, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s2.Get("n1")
+	if got.QuotaDailyMB != 100 || got.QuotaWeeklyMB != 500 || got.QuotaMonthlyMB != 2000 || got.BandwidthMbps != 10 {
+		t.Fatalf("持久化结果不一致: %+v", got)
+	}
+}
+
+func TestPolicyQuotaBandwidthDefaults(t *testing.T) {
+	// 旧格式 JSON（无新字段）应能正常加载，且新字段为零值（不限）。
+	path := filepath.Join(t.TempDir(), "x.access.json")
+	old := `{"nodes":{"n1":{"permanent":true}}}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(path)
+	if err != nil {
+		t.Fatalf("旧格式加载失败: %v", err)
+	}
+	got := s.Get("n1")
+	if !got.Permanent {
+		t.Fatal("旧字段应保留")
+	}
+	if got.QuotaDailyMB != 0 || got.QuotaWeeklyMB != 0 || got.QuotaMonthlyMB != 0 || got.BandwidthMbps != 0 {
+		t.Fatalf("缺省新字段应为零值: %+v", got)
 	}
 }

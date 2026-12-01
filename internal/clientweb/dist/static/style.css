@@ -311,6 +311,15 @@ button { font: inherit; cursor: pointer; }
 .btn.lg, button.lg { padding: 11px 22px; font-size: 14px; border-radius: 10px; }
 
 .table-wrap { overflow-x: auto; }
+.col-check { width: 34px; }
+.col-check input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  accent-color: var(--brand);
+  cursor: pointer;
+}
+.batch-bar { padding-top: 10px; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th {
   text-align: left;

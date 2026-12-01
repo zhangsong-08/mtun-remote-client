@@ -515,7 +515,7 @@ overlay:
   cidr: "100.64.0.0/10"
   server_ip: "100.64.0.1"
 publish:
-  port_range: "10100-10999"
+  port_range: "10010-20000"
 EOF
     fi
     $SUDO cp "$TMP_CFG" "$CFG"
@@ -666,7 +666,7 @@ printf '  安装目录:       %s\n' "$INSTALL_DIR"
 printf '  配置文件:       %s\n' "$CFG"
 printf '  面板地址:       http://%s\n' "$PANEL_ADDR"
 printf '  控制面端口:     %s（TLS 1.3）\n' "$CONTROL_ADDR"
-printf '  转发端口范围:   10100-10999\n'
+printf '  自动分配端口段: 10010-20000（可改 publish.port_range；手动端口不受限）\n'
 printf '  管理密码:       %s\n' "${ADMIN_DISPLAY:-（沿用原有密码）}"
 printf '  接入密码:       %s\n' "${JOIN_DISPLAY:-（沿用原有密码）}"
 if [ -z "$JOIN_DISPLAY" ]; then
@@ -681,6 +681,6 @@ printf '  离线更新:       sudo bash install.sh --file 新二进制\n'
 printf '  卸载:           sudo bash install.sh -u\n'
 printf '%s================================================================%s\n' "$C_C" "$C_R"
 printf '\n  %s注意%s\n' "$C_B" "$C_R"
-printf '  1) 公网访问还需放行防火墙/安全组：10000/tcp、10100-10999/tcp\n'
+printf '  1) 公网访问还需放行防火墙/安全组：10000/tcp、10010-20000/tcp\n'
 printf '  2) 面板默认只监听本机，远程查看请用: ssh -L 10004:127.0.0.1:10004 用户@服务器IP\n'
 printf '  3) 新增设备时把「接入密码」填给客户端安装脚本 -k 参数\n\n'

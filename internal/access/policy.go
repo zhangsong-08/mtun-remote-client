@@ -24,6 +24,10 @@ type Window struct {
 }
 
 // Policy 描述单个节点的接入限制，零值表示不限制。
+//
+// 流量配额（Quota*MB）与带宽上限（BandwidthMbps）由服务端在转发数据路径强制执行：
+// 配额以 MB 为单位，按日 / 周 / 月滚动窗口统计；带宽以 Mbps 为单位，是该节点
+// 所有转发连接的合计上限。任一取值为 0 表示该项不限。
 type Policy struct {
 	Permanent bool      `json:"permanent,omitempty"`
 	Until     time.Time `json:"until,omitempty"`
@@ -31,6 +35,11 @@ type Policy struct {
 	AllowCIDR []string  `json:"allow_cidrs,omitempty"`
 	DenyCIDR  []string  `json:"deny_cidrs,omitempty"`
 	AllowOS   []string  `json:"allow_os,omitempty"`
+
+	QuotaDailyMB   int64 `json:"quota_daily_mb,omitempty"`
+	QuotaWeeklyMB  int64 `json:"quota_weekly_mb,omitempty"`
+	QuotaMonthlyMB int64 `json:"quota_monthly_mb,omitempty"`
+	BandwidthMbps  int   `json:"bandwidth_mbps,omitempty"`
 }
 
 type fileData struct {
@@ -128,6 +137,12 @@ func (p *Policy) Validate() error {
 		if !slices.Contains([]string{"windows", "linux", "darwin"}, o) {
 			return fmt.Errorf("不支持的系统 %q", o)
 		}
+	}
+	if p.QuotaDailyMB < 0 || p.QuotaWeeklyMB < 0 || p.QuotaMonthlyMB < 0 {
+		return fmt.Errorf("流量配额不能为负数")
+	}
+	if p.BandwidthMbps < 0 {
+		return fmt.Errorf("带宽上限不能为负数")
 	}
 	return nil
 }

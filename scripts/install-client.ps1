@@ -577,7 +577,7 @@ overlay:
   cidr: "100.64.0.0/10"
   server_ip: "100.64.0.1"
 publish:
-  port_range: "10100-10999"
+  port_range: "10010-20000"
   rules: []
 routes: []
 acl: []
@@ -686,7 +686,7 @@ acl: []
     Write-Host "================================================================" -ForegroundColor Cyan
     Write-Host ""
     Write-Host "  注意" -ForegroundColor White
-    Write-Host "  1) 转发端口必须落在服务端 publish.port_range（默认 10100-10999）内"
+    Write-Host "  1) 公网端口留空时由服务端自动分配（默认 10010-20000），也可手动填 10000-65535"
     Write-Host "  2) 服务端关闭「允许默认密码接入」后，本节点必须使用独立接入密码"
     if ($Panel -ne "127.0.0.1:10005") {
         Write-Host "  3) 面板已允许公网访问，请确保防火墙限制来源并使用强密码"

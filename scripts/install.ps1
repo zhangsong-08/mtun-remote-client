@@ -530,7 +530,7 @@ overlay:
   cidr: "100.64.0.0/10"
   server_ip: "100.64.0.1"
 publish:
-  port_range: "10100-10999"
+  port_range: "10010-20000"
 '@
         }
         Write-Utf8NoBom -Path $cfg -Value $defaultYaml
@@ -620,7 +620,7 @@ publish:
     Write-Host "  配置文件:       $cfg"
     Write-Host "  面板地址:       http://$Panel"
     Write-Host "  控制面端口:     $Control（TLS 1.3）"
-    Write-Host "  转发端口范围:   10100-10999"
+    Write-Host "  自动分配端口段: 10010-20000（可改 publish.port_range；手动端口不受限）"
     Write-Host "  日志目录:       $logDir"
     if ($adminDisplay) { Write-Host "  管理密码:       $adminDisplay" }
     else { Write-Host "  管理密码:       （沿用原有密码）" }
@@ -636,7 +636,7 @@ publish:
     Write-Host "================================================================" -ForegroundColor Cyan
     Write-Host ""
     Write-Host "  注意" -ForegroundColor White
-    Write-Host "  1) 公网服务器请放行防火墙/安全组：10000/TCP、10100-10999/TCP"
+    Write-Host "  1) 公网服务器请放行防火墙/安全组：10000/TCP、10010-20000/TCP"
     Write-Host "  2) 面板默认只监听本机；远程访问请用 SSH 隧道或 -Panel 0.0.0.0:10004"
     Write-Host "  3) 新增设备时把接入密码填给客户端安装脚本 -Key 参数"
     Write-Host ""

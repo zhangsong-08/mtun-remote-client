@@ -20,9 +20,14 @@ const state = {
   cryptoNode: "",
   cryptoQuery: "",
   cryptoNodeSig: "",
+  sessions: [],
+  sessionQuery: "",
+  trendNode: "",
+  trendSig: "",
+  selectedRules: new Set(),
 };
 
-const ROUTES = new Set(["overview", "nodes", "rules", "crypto", "panel", "update"]);
+const ROUTES = new Set(["overview", "nodes", "sessions", "rules", "crypto", "panel", "backup", "update"]);
 
 async function getJSON(url) {
   const res = await fetch(url, { credentials: "same-origin" });
@@ -178,6 +183,17 @@ function splitLines(value) {
     .filter(Boolean);
 }
 
+function listenText(rule) {
+  return rule && rule.listen ? String(rule.listen) : "自动分配";
+}
+
+// limitText 展示规则级带宽/并发上限，0 表示不限制。
+function limitText(rule) {
+  const bw = rule.bandwidth_mbps > 0 ? `${rule.bandwidth_mbps} Mbps` : "不限速";
+  const mc = rule.max_conns > 0 ? `${rule.max_conns} 连接` : "不限连接";
+  return `${bw} / ${mc}`;
+}
+
 function openRuleDialog(nodeID, rule) {
   state.ruleTarget = nodeID;
   state.ruleEditing = rule ? rule.name : null;
@@ -188,6 +204,8 @@ function openRuleDialog(nodeID, rule) {
   $("r-proto").value = rule ? (rule.proto || "tcp") : "tcp";
   $("r-listen").value = rule ? rule.listen : "";
   $("r-target").value = rule ? rule.target : "";
+  $("r-bandwidth").value = rule ? rule.bandwidth_mbps || 0 : 0;
+  $("r-maxconns").value = rule ? rule.max_conns || 0 : 0;
   $("r-visibility").value = rule ? (rule.visibility || "all") : "all";
   $("r-visible-to").value = rule && rule.visible_to ? rule.visible_to.join(",") : "";
   setMsg("rule-msg", "");
@@ -201,6 +219,8 @@ async function submitRule(event) {
     proto: $("r-proto").value,
     listen: Number($("r-listen").value),
     target: $("r-target").value.trim(),
+    bandwidth_mbps: Math.max(0, Math.round(Number($("r-bandwidth").value || 0))),
+    max_conns: Math.max(0, Math.round(Number($("r-maxconns").value || 0))),
     visibility: $("r-visibility").value,
     visible_to: splitLines($("r-visible-to").value),
   };
@@ -229,6 +249,32 @@ async function deleteRule(nodeID, name) {
   }
 }
 
+// fmtMB 把 MB 数值格式化为两位以内小数的可读文本。
+function fmtMB(v) {
+  const n = Number(v || 0);
+  if (n >= 1024) return `${(n / 1024).toFixed(2)} GB`;
+  return `${n.toFixed(n >= 10 ? 0 : 2)} MB`;
+}
+
+// quotaText 展示配额上限，0 表示不限。
+function quotaText(v) {
+  return v > 0 ? fmtMB(v) : "不限";
+}
+
+// trafficText 汇总节点流量用量、配额与带宽上限。
+function trafficText(node) {
+  const u = node.usage || {};
+  const q = node.access || {};
+  const parts = [
+    `今日 ${fmtMB(u.day_mb)}/${quotaText(q.quota_daily_mb)}`,
+    `本周 ${fmtMB(u.week_mb)}/${quotaText(q.quota_weekly_mb)}`,
+    `本月 ${fmtMB(u.month_mb)}/${quotaText(q.quota_monthly_mb)}`,
+    `带宽 ${q.bandwidth_mbps > 0 ? q.bandwidth_mbps + " Mbps" : "不限"}`,
+  ];
+  if (u.exceeded) parts.push("已达配额，新连接将被拒绝");
+  return `流量 ${parts.join(" · ")}`;
+}
+
 function openAccessDialog(node) {
   state.accessTarget = node.id;
   const p = node.access || {};
@@ -243,6 +289,10 @@ function openAccessDialog(node) {
   document.querySelectorAll(".a-os").forEach((cb) => {
     cb.checked = (p.allow_os || []).includes(cb.value);
   });
+  $("a-quota-day").value = p.quota_daily_mb || 0;
+  $("a-quota-week").value = p.quota_weekly_mb || 0;
+  $("a-quota-month").value = p.quota_monthly_mb || 0;
+  $("a-bandwidth").value = p.bandwidth_mbps || 0;
   setMsg("access-msg", "");
   $("access-dialog").showModal();
 }
@@ -261,6 +311,10 @@ async function submitAccess(event) {
     allow_cidrs: splitLines($("a-allow").value),
     deny_cidrs: splitLines($("a-deny").value),
     allow_os: Array.from(document.querySelectorAll(".a-os:checked")).map((cb) => cb.value),
+    quota_daily_mb: Math.max(0, Math.round(Number($("a-quota-day").value || 0))),
+    quota_weekly_mb: Math.max(0, Math.round(Number($("a-quota-week").value || 0))),
+    quota_monthly_mb: Math.max(0, Math.round(Number($("a-quota-month").value || 0))),
+    bandwidth_mbps: Math.max(0, Math.round(Number($("a-bandwidth").value || 0))),
   };
   try {
     await postJSON("/api/nodes/access", body);
@@ -831,6 +885,7 @@ function nodeDetail(node) {
   if (node.queued_rules) parts.push(`待同步 ${node.queued_rules} 条规则`);
   if (node.banned) parts.push(node.ban_until === "permanent" ? "已永久封禁" : `封禁至 ${node.ban_until}`);
   parts.push(node.has_password ? "独立接入密码已设置" : "使用默认接入密码");
+  parts.push(trafficText(node));
   info.textContent = parts.join(" · ");
   box.appendChild(info);
 
@@ -871,7 +926,7 @@ function nodeDetail(node) {
   const table = document.createElement("table");
   const thead = document.createElement("thead");
   const headRow = document.createElement("tr");
-  for (const title of ["规则", "协议", "公网端口", "内网目标", "可见范围", "状态", "操作"]) {
+  for (const title of ["规则", "协议", "公网端口", "内网目标", "限速 / 并发", "可见范围", "状态", "操作"]) {
     const th = document.createElement("th");
     th.textContent = title;
     headRow.appendChild(th);
@@ -884,8 +939,9 @@ function nodeDetail(node) {
     const tr = document.createElement("tr");
     tr.appendChild(cell(rule.name || "-"));
     tr.appendChild(cell(rule.proto || "tcp"));
-    tr.appendChild(cell(String(rule.listen || 0), true));
+    tr.appendChild(cell(listenText(rule), true));
     tr.appendChild(cell(rule.target || "-", true));
+    tr.appendChild(cell(limitText(rule)));
     tr.appendChild(cell(visibilityText(rule)));
     const statusTd = document.createElement("td");
     statusTd.appendChild(ruleBadge(rule.state, rule.message));
@@ -943,6 +999,7 @@ function renderNodes() {
     name.appendChild(document.createTextNode(node.id + " "));
     name.appendChild(badge(online ? "在线" : "离线", online ? "ok" : "offline"));
     if (node.banned) name.appendChild(badge("已封禁", "err"));
+    if (node.usage && node.usage.exceeded) name.appendChild(badge("流量超限", "err"));
 
     const toggle = document.createElement("button");
     toggle.type = "button";
@@ -975,45 +1032,194 @@ function renderNodes() {
   }
 }
 
-function renderRules() {
-  const tbody = $("rule-rows");
-  tbody.replaceChildren();
+// ==== 规则批量操作 ====
 
+function ruleKey(nodeID, name) {
+  return nodeID + "\u0000" + name;
+}
+
+// ruleRows 返回按搜索条件过滤后的全部规则行。
+function ruleRows() {
   const q = state.ruleQuery.trim().toLowerCase();
   const rows = [];
   for (const node of state.nodes) {
     for (const rule of node.rules || []) {
-      const hay = [node.id, rule.name, rule.proto, rule.listen, rule.target, visibilityText(rule)]
+      const hay = [node.id, rule.name, rule.proto, rule.listen, rule.target, limitText(rule), visibilityText(rule)]
         .join(" ")
         .toLowerCase();
       if (!q || hay.includes(q)) rows.push({ node, rule });
     }
   }
+  return rows;
+}
 
+// pageRuleRows 按当前页码切片，并纠正越界页码。
+function pageRuleRows(rows) {
   const size = Math.max(5, state.pageSize || 25);
   const pages = Math.max(1, Math.ceil(rows.length / size));
   if (state.rulePage > pages) state.rulePage = pages;
   if (state.rulePage < 1) state.rulePage = 1;
   const start = (state.rulePage - 1) * size;
-  const pageRows = rows.slice(start, start + size);
+  return { pageRows: rows.slice(start, start + size), pages };
+}
+
+function updateBatchBar(pageKeys) {
+  const count = state.selectedRules.size;
+  $("rule-selected").textContent = `已选 ${count} 条`;
+  const allChecked = pageKeys.length > 0 && pageKeys.every((k) => state.selectedRules.has(k));
+  $("rule-select-all").checked = allChecked;
+  $("rule-select-all").indeterminate = !allChecked && pageKeys.some((k) => state.selectedRules.has(k));
+  for (const id of ["batch-delete", "batch-visibility", "batch-limit"]) {
+    $(id).disabled = count === 0;
+  }
+}
+
+function selectedRuleTargets() {
+  return Array.from(state.selectedRules).map((key) => {
+    const sep = key.indexOf("\u0000");
+    return { node: key.slice(0, sep), name: key.slice(sep + 1) };
+  });
+}
+
+// parseVisibilityInput 解析 prompt 里输入的可见范围表达式。
+function parseVisibilityInput(input) {
+  let visibility = input.trim().toLowerCase();
+  let visibleTo = [];
+  if (visibility.startsWith("nodes:")) {
+    visibility = "nodes";
+    visibleTo = input.split(":").slice(1).join(":").split(",").map((s) => s.trim()).filter(Boolean);
+  }
+  if (!["all", "self", "nodes"].includes(visibility)) {
+    return { error: "可见范围只能是 all / self / nodes" };
+  }
+  if (visibility === "nodes" && !visibleTo.length) {
+    return { error: "nodes 模式需要至少一个节点 ID" };
+  }
+  return { visibility, visibleTo };
+}
+
+async function batchRuleOp(body, action) {
+  try {
+    const data = await postJSON("/api/rules/batch", body);
+    state.selectedRules.clear();
+    await refresh();
+    const parts = [`已${action} ${data.applied || 0} 条规则`];
+    if (data.queued) parts.push(`${data.queued} 条所属节点离线，将在其上线后同步`);
+    const failed = data.failed || [];
+    if (failed.length) {
+      const detail = failed.slice(0, 5).map((f) => `${f.node}/${f.name}（${f.error}）`).join("；");
+      parts.push(`${failed.length} 条失败：${detail}${failed.length > 5 ? " 等" : ""}`);
+    }
+    alert(parts.join("\n"));
+  } catch (err) {
+    alert("批量操作失败：" + err.message);
+  }
+}
+
+async function batchDeleteRules() {
+  const targets = selectedRuleTargets();
+  if (!targets.length) return;
+  if (!confirm(`确定删除选中的 ${targets.length} 条规则？`)) return;
+  await batchRuleOp({ op: "delete", targets }, "删除");
+}
+
+async function batchSetVisibility() {
+  const targets = selectedRuleTargets();
+  if (!targets.length) return;
+  const input = prompt(
+    `为选中的 ${targets.length} 条规则设置可见范围：\n` +
+      "all = 所有客户端可见\n" +
+      "self = 仅规则所属客户端可见\n" +
+      "nodes:节点1,节点2 = 仅指定节点可见",
+    "all"
+  );
+  if (input === null) return;
+  const parsed = parseVisibilityInput(input);
+  if (parsed.error) {
+    alert(parsed.error);
+    return;
+  }
+  await batchRuleOp(
+    { op: "update", targets, visibility: parsed.visibility, visible_to: parsed.visibleTo },
+    "修改可见范围"
+  );
+}
+
+async function batchSetLimit() {
+  const targets = selectedRuleTargets();
+  if (!targets.length) return;
+  const input = prompt(
+    `为选中的 ${targets.length} 条规则设置限速 / 并发：\n` +
+      "格式：带宽Mbps,并发上限，例如 10,50\n" +
+      "任意一项填 0 表示不限制",
+    "0,0"
+  );
+  if (input === null) return;
+  const parts = input.split(/[,，]/).map((s) => s.trim());
+  const bandwidth = Number(parts[0]);
+  const maxConns = Number(parts[1] || 0);
+  if (!Number.isFinite(bandwidth) || !Number.isFinite(maxConns) || bandwidth < 0 || maxConns < 0) {
+    alert("请输入两个非负数字，例如 10,50");
+    return;
+  }
+  await batchRuleOp(
+    { op: "update", targets, bandwidth_mbps: Math.round(bandwidth), max_conns: Math.round(maxConns) },
+    "更新限速/并发"
+  );
+}
+
+function renderRules() {
+  const tbody = $("rule-rows");
+  tbody.replaceChildren();
+
+  // 清掉已不存在的选择，避免批量操作命中已删除的规则。
+  const existing = new Set();
+  for (const node of state.nodes) {
+    for (const rule of node.rules || []) existing.add(ruleKey(node.id, rule.name));
+  }
+  for (const key of Array.from(state.selectedRules)) {
+    if (!existing.has(key)) state.selectedRules.delete(key);
+  }
+
+  const rows = ruleRows();
+  const { pageRows, pages } = pageRuleRows(rows);
 
   $("rule-count").textContent = `${rows.length} 条规则`;
   $("rule-page").textContent = `${state.rulePage} / ${pages} 页`;
   $("rule-prev").disabled = state.rulePage <= 1;
   $("rule-next").disabled = state.rulePage >= pages;
 
+  const pageKeys = pageRows.map(({ node, rule }) => ruleKey(node.id, rule.name));
+  updateBatchBar(pageKeys);
+
   if (!pageRows.length) {
-    emptyRow(tbody, 8, "暂无匹配的转发规则");
+    emptyRow(tbody, 10, "暂无匹配的转发规则");
     return;
   }
 
   for (const { node, rule } of pageRows) {
+    const key = ruleKey(node.id, rule.name);
     const tr = document.createElement("tr");
+    const checkTd = document.createElement("td");
+    checkTd.className = "col-check";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = state.selectedRules.has(key);
+    box.setAttribute("aria-label", `选择规则 ${rule.name}`);
+    box.addEventListener("change", () => {
+      if (box.checked) state.selectedRules.add(key);
+      else state.selectedRules.delete(key);
+      renderRules();
+    });
+    checkTd.appendChild(box);
+    tr.appendChild(checkTd);
+
     tr.appendChild(cell(node.id));
     tr.appendChild(cell(rule.name || "-"));
     tr.appendChild(cell(rule.proto || "tcp"));
-    tr.appendChild(cell(String(rule.listen || 0), true));
+    tr.appendChild(cell(listenText(rule), true));
     tr.appendChild(cell(rule.target || "-", true));
+    tr.appendChild(cell(limitText(rule)));
     tr.appendChild(cell(visibilityText(rule)));
     const statusTd = document.createElement("td");
     statusTd.appendChild(ruleBadge(rule.state, rule.message));
@@ -1047,6 +1253,196 @@ function renderRules() {
     tr.appendChild(opTd);
     tbody.appendChild(tr);
   }
+}
+
+// ==== 实时会话 ====
+
+function activePage() {
+  const a = document.querySelector(".nav a.active");
+  return a ? a.dataset.page : "overview";
+}
+
+async function loadSessions() {
+  try {
+    const data = await getJSON("/api/sessions");
+    state.sessions = Array.isArray(data) ? data : [];
+    renderSessions();
+  } catch (err) {
+    $("session-count").textContent = "读取会话失败";
+  }
+}
+
+function sessionDuration(started) {
+  const t = new Date(started).getTime();
+  if (isNaN(t)) return "-";
+  return fmtDuration(Math.max(0, (Date.now() - t) / 1000));
+}
+
+function renderSessions() {
+  const tbody = $("session-rows");
+  tbody.replaceChildren();
+  const q = state.sessionQuery.trim().toLowerCase();
+  const list = state.sessions.filter((s) => {
+    if (!q) return true;
+    return [s.node, s.rule, s.remote].join(" ").toLowerCase().includes(q);
+  });
+  $("session-count").textContent = state.sessions.length
+    ? `${list.length} / ${state.sessions.length} 条活跃连接`
+    : "暂无活跃连接";
+  if (!list.length) {
+    emptyRow(tbody, 7, state.sessions.length ? "没有匹配的会话" : "暂无活跃连接，外部访问转发端口后会出现在这里");
+    return;
+  }
+  for (const s of list) {
+    const tr = document.createElement("tr");
+    tr.appendChild(cell(s.node));
+    tr.appendChild(cell(s.rule));
+    tr.appendChild(cell(s.remote || "-", true));
+    tr.appendChild(cell(fmtTime(s.started)));
+    tr.appendChild(cell(sessionDuration(s.started)));
+    tr.appendChild(cell(humanBytes(s.bytes)));
+    const opTd = document.createElement("td");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn-link link-danger";
+    btn.textContent = "断开";
+    btn.addEventListener("click", () => closeSession(s));
+    opTd.appendChild(btn);
+    tr.appendChild(opTd);
+    tbody.appendChild(tr);
+  }
+}
+
+async function closeSession(s) {
+  if (!confirm(`确定断开 ${s.node} / ${s.rule} 的这条连接？`)) return;
+  try {
+    await postJSON("/api/sessions/close", { id: s.id });
+    await loadSessions();
+  } catch (err) {
+    alert("断开失败：" + err.message);
+  }
+}
+
+// ==== 隧道流量趋势（纯 SVG，无第三方库）====
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function svgEl(name, attrs) {
+  const el = document.createElementNS(SVG_NS, name);
+  for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+  return el;
+}
+
+function svgText(svg, x, y, text, anchor) {
+  const t = svgEl("text", {
+    x, y,
+    fill: "#9797ab",
+    "font-size": "11",
+    "text-anchor": anchor || "start",
+  });
+  t.textContent = text;
+  svg.appendChild(t);
+}
+
+function renderTrendNodeOptions() {
+  const sel = $("trend-node");
+  const sig = state.nodes.map((n) => n.id).join("|");
+  if (sig === state.trendSig) return;
+  const current = state.trendNode;
+  sel.replaceChildren();
+  const all = document.createElement("option");
+  all.value = "";
+  all.textContent = "全部节点";
+  sel.appendChild(all);
+  for (const n of state.nodes) {
+    const opt = document.createElement("option");
+    opt.value = n.id;
+    opt.textContent = n.id;
+    sel.appendChild(opt);
+  }
+  if (current && state.nodes.some((n) => n.id === current)) {
+    sel.value = current;
+  } else {
+    state.trendNode = "";
+    sel.value = "";
+  }
+  state.trendSig = sig;
+}
+
+async function loadTrend() {
+  renderTrendNodeOptions();
+  try {
+    const data = await getJSON(`/api/usage/history?node=${encodeURIComponent(state.trendNode)}`);
+    renderTrend(data.points || []);
+  } catch (err) {
+    $("trend-msg").textContent = "读取流量趋势失败：" + err.message;
+  }
+}
+
+function renderTrend(points) {
+  const svg = $("trend-chart");
+  svg.replaceChildren();
+  const W = 720;
+  const H = 180;
+  const left = 48;
+  const right = 12;
+  const top = 12;
+  const bottom = 24;
+  const plotW = W - left - right;
+  const plotH = H - top - bottom;
+
+  for (let i = 0; i <= 3; i++) {
+    const y = top + (plotH * i) / 3;
+    svg.appendChild(
+      svgEl("line", {
+        x1: left, y1: y, x2: W - right, y2: y,
+        stroke: "rgba(255,255,255,0.08)", "stroke-width": 1,
+      })
+    );
+  }
+
+  if (!points.length) {
+    $("trend-msg").textContent = "正在采集数据（每分钟一个点，最长保留 24 小时）";
+    svgText(svg, W / 2, H / 2, "暂无数据", "middle");
+    return;
+  }
+  $("trend-msg").textContent = "";
+
+  const peak = Math.max(...points.map((p) => Number(p.mb) || 0), 0.0001);
+  const stepX = points.length > 1 ? plotW / (points.length - 1) : 0;
+  const coords = points.map((p, i) => {
+    const x = left + (points.length > 1 ? i * stepX : plotW / 2);
+    const y = top + plotH - (Math.max(0, Number(p.mb) || 0) / peak) * plotH;
+    return [x, y];
+  });
+
+  const line = coords.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  svg.appendChild(
+    svgEl("path", {
+      d: `${line} L${(left + plotW).toFixed(1)},${(top + plotH).toFixed(1)} L${left},${(top + plotH).toFixed(1)} Z`,
+      fill: "rgba(124,92,255,0.18)",
+      stroke: "none",
+    })
+  );
+  svg.appendChild(
+    svgEl("path", {
+      d: line, fill: "none", stroke: "#7c5cff",
+      "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round",
+    })
+  );
+
+  // Y 轴峰值与 0 刻度
+  svgText(svg, left - 6, top + 4, fmtMB(peak), "end");
+  svgText(svg, left - 6, top + plotH + 4, "0", "end");
+  // X 轴首尾时间
+  const short = (at) => {
+    const d = new Date(at * 1000);
+    return isNaN(d.getTime())
+      ? "-"
+      : d.toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  };
+  svgText(svg, left, H - 6, short(points[0].at), "start");
+  svgText(svg, W - right, H - 6, short(points[points.length - 1].at), "end");
 }
 
 let updateLoading = false;
@@ -1204,6 +1600,80 @@ async function toggleAutostart() {
   }
 }
 
+// ==== 备份与恢复 ====
+
+async function downloadBackup() {
+  const btn = $("btn-backup-download");
+  btn.disabled = true;
+  setMsg("backup-msg", "");
+  try {
+    const res = await fetch("/api/backup", { credentials: "same-origin" });
+    if (res.status === 401) {
+      location.href = "/login";
+      return;
+    }
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const data = await res.json();
+        if (data.error) msg = data.error;
+      } catch (_) {
+        // 忽略非 JSON 响应
+      }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const matched = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = matched ? matched[1] : "mtun-server-backup.json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    setMsg("backup-msg", "备份已下载，请妥善保管（含密码等敏感信息）", true);
+  } catch (err) {
+    setMsg("backup-msg", "下载失败：" + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function submitBackupRestore(event) {
+  event.preventDefault();
+  const input = $("backup-file");
+  if (!input.files || !input.files.length) {
+    setMsg("backup-restore-msg", "请选择备份文件");
+    return;
+  }
+  let archive;
+  try {
+    archive = JSON.parse(await input.files[0].text());
+  } catch (_) {
+    setMsg("backup-restore-msg", "备份文件不是有效的 JSON");
+    return;
+  }
+  if (!confirm("恢复会覆盖当前配置文件与密码，并重启服务端，确定继续？")) return;
+  try {
+    const data = await postJSON("/api/backup", { pin: $("backup-pin").value.trim(), archive });
+    input.value = "";
+    $("backup-pin").value = "";
+    if (data.restarting) {
+      setMsg("backup-restore-msg", `已恢复 ${(data.files || []).length} 个文件，服务端正在重启，约 5 秒后刷新...`, true);
+      setTimeout(() => location.reload(), 6000);
+      return;
+    }
+    setMsg("backup-restore-msg", data.message || "已恢复文件，请手动重启服务端", true);
+  } catch (err) {
+    if (err.data && err.data.need_setup) {
+      setMsg("backup-restore-msg", "请先在「面板管理」中设置 PIN");
+      return;
+    }
+    setMsg("backup-restore-msg", err.message);
+  }
+}
+
 function navigate() {
   const name = location.hash.replace(/^#\/?/, "") || "overview";
   const page = ROUTES.has(name) ? name : "overview";
@@ -1214,6 +1684,8 @@ function navigate() {
     a.classList.toggle("active", a.dataset.page === page);
   });
   if (page === "update") loadUpdate();
+  if (page === "overview") loadTrend();
+  if (page === "sessions") loadSessions();
   if (page === "crypto") {
     renderCryptoNodes();
     renderCryptoSelect();
@@ -1241,6 +1713,7 @@ async function refresh() {
     renderRules();
     renderCryptoNodes();
     renderCryptoSelect();
+    renderTrendNodeOptions();
   }
   if (sys.status === "fulfilled") renderSystem(sys.value);
 
@@ -1275,7 +1748,29 @@ $("rule-next").addEventListener("click", () => {
   state.rulePage += 1;
   renderRules();
 });
+$("rule-select-all").addEventListener("change", (event) => {
+  const { pageRows } = pageRuleRows(ruleRows());
+  for (const { node, rule } of pageRows) {
+    const key = ruleKey(node.id, rule.name);
+    if (event.target.checked) state.selectedRules.add(key);
+    else state.selectedRules.delete(key);
+  }
+  renderRules();
+});
+$("batch-delete").addEventListener("click", batchDeleteRules);
+$("batch-visibility").addEventListener("click", batchSetVisibility);
+$("batch-limit").addEventListener("click", batchSetLimit);
 $("btn-check").addEventListener("click", loadUpdate);
+$("session-search").addEventListener("input", (e) => {
+  state.sessionQuery = e.target.value;
+  renderSessions();
+});
+$("session-refresh").addEventListener("click", loadSessions);
+$("trend-node").addEventListener("change", (e) => {
+  state.trendNode = e.target.value;
+  state.trendSig = "";
+  loadTrend();
+});
 $("btn-update").addEventListener("click", applyUpdate);
 $("btn-restart").addEventListener("click", restartPanel);
 $("btn-autostart").addEventListener("click", toggleAutostart);
@@ -1301,6 +1796,8 @@ $("allow-join-request").addEventListener("change", toggleJoinRequest);
 $("join-refresh").addEventListener("click", loadJoinRequests);
 $("alert-clear-all").addEventListener("click", clearAllPasswordAlerts);
 $("join-copy").addEventListener("click", copyJoinResult);
+$("btn-backup-download").addEventListener("click", downloadBackup);
+$("backup-form").addEventListener("submit", submitBackupRestore);
 document.querySelectorAll("dialog [data-close]").forEach((btn) => {
   btn.addEventListener("click", () => btn.closest("dialog").close());
 });
@@ -1315,3 +1812,9 @@ navigate();
 loadPanel();
 refresh();
 setInterval(refresh, 3000);
+setInterval(() => {
+  if (activePage() === "sessions") loadSessions();
+}, 5000);
+setInterval(() => {
+  if (activePage() === "overview") loadTrend();
+}, 30000);

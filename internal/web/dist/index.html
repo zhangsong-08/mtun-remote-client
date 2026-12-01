@@ -15,9 +15,11 @@
       <nav class="nav">
         <a href="#/overview" data-page="overview">系统状态</a>
         <a href="#/nodes" data-page="nodes">节点</a>
+        <a href="#/sessions" data-page="sessions">实时会话</a>
         <a href="#/rules" data-page="rules">转发规则</a>
         <a href="#/crypto" data-page="crypto">加密</a>
         <a href="#/panel" data-page="panel">面板管理</a>
+        <a href="#/backup" data-page="backup">备份与恢复</a>
         <a href="#/update" data-page="update">版本更新</a>
       </nav>
       <div class="sidebar-foot">
@@ -136,6 +138,20 @@
             </div>
           </div>
         </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>隧道流量趋势</h2>
+            <span class="muted trend-head">
+              <select id="trend-node"></select>
+              近 24 小时 · 每分钟增量
+            </span>
+          </div>
+          <div class="trend-wrap">
+            <svg id="trend-chart" viewBox="0 0 720 180" preserveAspectRatio="none" role="img" aria-label="隧道流量趋势"></svg>
+          </div>
+          <div class="form-msg" id="trend-msg"></div>
+        </div>
       </section>
 
       <section class="page" id="page-nodes" hidden>
@@ -167,6 +183,37 @@
         </div>
       </section>
 
+      <section class="page" id="page-sessions" hidden>
+        <div class="page-head">
+          <h1>实时会话</h1>
+          <span class="muted">当前经服务端转发的外部连接；停留在本页时每 5 秒自动刷新</span>
+        </div>
+        <div class="panel">
+          <div class="toolbar">
+            <input id="session-search" class="search" placeholder="搜索节点、规则或来源 IP">
+            <span class="spacer"></span>
+            <span class="muted" id="session-count"></span>
+            <button type="button" class="secondary sm" id="session-refresh">立即刷新</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>节点</th>
+                  <th>规则</th>
+                  <th>来源</th>
+                  <th>开始时间</th>
+                  <th>持续</th>
+                  <th>已传</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="session-rows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <section class="page" id="page-rules" hidden>
         <div class="page-head">
           <h1>转发规则</h1>
@@ -181,15 +228,25 @@
             <span class="muted" id="rule-page"></span>
             <button type="button" class="btn secondary" id="rule-next">下一页</button>
           </div>
+          <div class="toolbar batch-bar">
+            <span class="muted" id="rule-selected">已选 0 条</span>
+            <button type="button" class="btn secondary sm" id="batch-visibility">设置可见范围</button>
+            <button type="button" class="btn secondary sm" id="batch-limit">设置限速 / 并发</button>
+            <button type="button" class="btn danger sm" id="batch-delete">批量删除</button>
+            <span class="spacer"></span>
+            <span class="muted">只作用于本页勾选的规则</span>
+          </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
+                  <th class="col-check"><input type="checkbox" id="rule-select-all" aria-label="全选本页"></th>
                   <th>节点</th>
                   <th>规则</th>
                   <th>协议</th>
                   <th>公网端口</th>
                   <th>内网目标</th>
+                  <th>限速 / 并发</th>
                   <th>可见范围</th>
                   <th>状态</th>
                   <th>操作</th>
@@ -442,6 +499,42 @@
         </div>
       </section>
 
+      <section class="page" id="page-backup" hidden>
+        <div class="page-head">
+          <h1>备份与恢复</h1>
+          <span class="muted">一个 JSON 文件包含配置、密码与运行状态</span>
+        </div>
+        <div class="note">备份文件含接入密码、Web 登录密码哈希与面板 PIN，请按密码同等级别保管。恢复会覆盖当前配置文件及同目录的密码、节点、访问策略与流量统计文件，随后自动重启服务端。</div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>导出备份</h2>
+            <span class="muted" id="backup-hint">包含主配置与同目录状态文件</span>
+          </div>
+          <div class="update-row">
+            <span class="muted">主配置、接入密码、Web 登录密码、面板 PIN、API 凭据、节点独立密码、访问策略、待同步规则与流量统计</span>
+            <span class="spacer"></span>
+            <button type="button" class="secondary" id="btn-backup-download">下载备份</button>
+          </div>
+          <div class="form-msg" id="backup-msg"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>恢复备份</h2>
+            <span class="muted">需要 PIN 二次验证</span>
+          </div>
+          <form id="backup-form" class="form-grid">
+            <label>备份文件（.json）
+              <input id="backup-file" type="file" accept=".json,application/json" required>
+            </label>
+            <label>操作 PIN
+              <input id="backup-pin" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="6 位数字" required>
+            </label>
+            <button type="submit" class="btn danger" id="btn-backup-restore">恢复并重启</button>
+          </form>
+          <div class="form-msg" id="backup-restore-msg"></div>
+        </div>
+      </section>
+
       <section class="page" id="page-update" hidden>
         <div class="page-head">
           <h1>版本更新</h1>
@@ -478,10 +571,16 @@
             </select>
           </label>
           <label>公网端口
-            <input id="r-listen" type="number" min="10000" max="65535" required>
+            <input id="r-listen" type="number" min="10000" max="65535" placeholder="留空自动分配（默认 10010-20000），也可填 10000-65535">
           </label>
           <label>内网目标
             <input id="r-target" placeholder="127.0.0.1:80" required autocomplete="off">
+          </label>
+          <label>带宽上限（Mbps，0 表示不限）
+            <input id="r-bandwidth" type="number" min="0" step="1" placeholder="0 = 不限速">
+          </label>
+          <label>并发上限（0 表示不限）
+            <input id="r-maxconns" type="number" min="0" step="1" placeholder="0 = 不限制">
           </label>
           <label>可见范围
             <select id="r-visibility">
@@ -529,6 +628,18 @@
             <label class="inline"><input type="checkbox" class="a-os" value="linux"> Linux</label>
             <label class="inline"><input type="checkbox" class="a-os" value="darwin"> macOS</label>
           </div>
+          <label>每日流量配额（MB，0 表示不限）
+            <input id="a-quota-day" type="number" min="0" step="1" value="0">
+          </label>
+          <label>每周流量配额（MB，0 表示不限）
+            <input id="a-quota-week" type="number" min="0" step="1" value="0">
+          </label>
+          <label>每月流量配额（MB，0 表示不限）
+            <input id="a-quota-month" type="number" min="0" step="1" value="0">
+          </label>
+          <label>带宽上限（Mbps，0 表示不限）
+            <input id="a-bandwidth" type="number" min="0" step="1" value="0">
+          </label>
           <div class="dialog-actions">
             <button type="submit" class="btn">保存策略</button>
             <button type="button" class="secondary" id="a-unban">解除限制</button>

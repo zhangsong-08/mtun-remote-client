@@ -687,7 +687,7 @@ printf '  在线更新:     %s update -c %s\n' "$BIN" "$CFG"
 printf '  卸载:         sudo bash install-client.sh -u\n'
 printf '%s================================================================%s\n' "$C_C" "$C_R"
 printf '\n  %s注意%s\n' "$C_B" "$C_R"
-printf '  1) 转发端口必须落在服务端 publish.port_range（默认 10100-10999）内\n'
+printf '  1) 公网端口留空时由服务端自动分配（默认 10010-20000），也可手动填 10000-65535\n'
 printf '  2) 服务端关闭「允许默认密码接入」后，本节点必须使用独立接入密码\n'
 if [ "$PANEL_ADDR" != "127.0.0.1:10005" ]; then
     printf '  3) 面板已允许公网访问，请确保防火墙限制来源并使用强密码\n'

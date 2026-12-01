@@ -37,6 +37,10 @@ func TestApplyRulesPersists(t *testing.T) {
 	if len(loaded.Publish.Rules) != 1 || loaded.Publish.Rules[0].Name != "new" {
 		t.Fatalf("规则未落盘: %+v", loaded.Publish.Rules)
 	}
+	// 服务端分配的实际端口（含自动分配回填）必须原样持久化，保证重启后端口不变。
+	if loaded.Publish.Rules[0].Listen != 10101 {
+		t.Fatalf("分配端口未持久化，实际 %d", loaded.Publish.Rules[0].Listen)
+	}
 	select {
 	case <-a.restart:
 		t.Fatal("applyRules 不应触发重连")
