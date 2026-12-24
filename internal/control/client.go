@@ -33,7 +33,21 @@ type Client struct {
 	onPeers  func(proto.Peers)
 	onAcl    func(proto.AclUpdate)
 	onRules  func(proto.RulesSync)
-	log      *slog.Logger
+	// 组网：上报本机公钥与网卡状态，并接收服务端下发的组网配置。
+	meshPubKey   string
+	meshReady    func() bool
+	meshAllowLAN bool
+	onNet        func(proto.NetConfig)
+	log          *slog.Logger
+}
+
+// SetMesh 设置组网相关信息：公钥随注册上报，ready 用于告诉服务端网卡是否可用，
+// allowLAN 是本机声明的局域网访问开关，onNet 在服务端下发组网配置时回调。
+func (c *Client) SetMesh(pubKey string, ready func() bool, allowLAN bool, onNet func(proto.NetConfig)) {
+	c.meshPubKey = pubKey
+	c.meshReady = ready
+	c.meshAllowLAN = allowLAN
+	c.onNet = onNet
 }
 
 func NewClient(server, token, nodeID, version string, rules []proto.PublishRule,
@@ -90,11 +104,14 @@ func (c *Client) Run(ctx context.Context) error {
 		publish = []proto.PublishRule{}
 	}
 	if err := proto.Send(enc, proto.TypeRegister, proto.Register{
-		NodeID:  c.nodeID,
-		Version: c.version,
-		OS:      runtime.GOOS,
-		Path:    "relay",
-		Publish: publish,
+		NodeID:       c.nodeID,
+		Version:      c.version,
+		OS:           runtime.GOOS,
+		Path:         "relay",
+		Publish:      publish,
+		MeshPubKey:   c.meshPubKey,
+		MeshReady:    c.meshReady != nil && c.meshReady(),
+		MeshAllowLAN: c.meshAllowLAN,
 	}); err != nil {
 		return err
 	}
@@ -167,6 +184,15 @@ func (c *Client) readStatus(dec *json.Decoder, rejected chan<- string) {
 				}
 				if c.onRules != nil {
 					c.onRules(u)
+				}
+			case proto.TypeNet:
+				var cfg proto.NetConfig
+				if err := json.Unmarshal(env.Payload, &cfg); err != nil {
+					c.log.Warn("bad net payload", "err", err)
+					continue
+				}
+				if c.onNet != nil {
+					c.onNet(cfg)
 				}
 			}
 			continue

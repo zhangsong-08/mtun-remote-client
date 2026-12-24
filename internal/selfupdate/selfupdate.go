@@ -418,8 +418,8 @@ func ScheduleRestart(exe string, log *slog.Logger) error {
 // 不会被 systemctl stop 时的 KillMode=control-group 清理掉。
 func scheduleSystemdRestart(unit string) error {
 	cmd := exec.Command("systemd-run",
-		"--scope",     // 创建独立 scope unit（脱离 mtun.service cgroup）
-		"--no-block",  // 立即返回，不阻塞当前进程
+		"--scope",    // 创建独立 scope unit（脱离 mtun.service cgroup）
+		"--no-block", // 立即返回，不阻塞当前进程
 		"systemctl", "restart", unit,
 	)
 	cmd.Stdout = os.Stdout

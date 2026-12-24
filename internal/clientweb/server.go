@@ -85,6 +85,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/api/rules", s.handleRule)
 	mux.HandleFunc("/api/rules/delete", s.handleDeleteRule)
 	mux.HandleFunc("/api/rules/batch", s.handleRuleBatch)
+	mux.HandleFunc("/api/mesh/lan", s.handleMeshLAN)
 	mux.HandleFunc("/api/rules/visibility", s.handleRuleVisibility)
 	mux.HandleFunc("/api/autostart", s.handleAutostart)
 	mux.HandleFunc("/api/update", s.handleUpdate)
@@ -357,6 +358,26 @@ func (s *Server) handleRuleBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	webx.WriteJSON(w, map[string]any{"ok": true, "removed": removed})
+}
+
+// handleMeshLAN 修改本机「是否允许其他节点访问局域网设备」。
+// 本期只做声明与下发接口，数据面暂不转发内网流量。
+func (s *Server) handleMeshLAN(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		AllowLAN bool `json:"allow_lan"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if err := s.ag.SetAllowLAN(req.AllowLAN); err != nil {
+		webx.WriteError(w, http.StatusBadRequest, err)
+		return
+	}
+	webx.WriteJSON(w, map[string]any{"ok": true, "allow_lan": req.AllowLAN})
 }
 
 // decodeJSON 限制请求体大小并要求 application/json，避免跨站表单直接提交。

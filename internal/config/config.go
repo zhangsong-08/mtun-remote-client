@@ -51,6 +51,23 @@ type Config struct {
 	Publish    Publish   `yaml:"publish"`
 	Routes     []string  `yaml:"routes"`
 	ACL        []ACLRule `yaml:"acl"`
+	Mesh       Mesh      `yaml:"mesh"`
+}
+
+// Mesh 是节点组网（虚拟 IP 互访）配置。
+// 服务端控制启用开关与网段，客户端按服务端下发的配置创建虚拟网卡。
+type Mesh struct {
+	// Enabled 开启后节点之间可通过虚拟 IP 互访（需要 TUN 权限）。
+	Enabled bool `yaml:"enabled"`
+	// CIDR 是虚拟网段，留空时沿用 overlay.cidr。
+	CIDR string `yaml:"cidr"`
+	// MTU 是虚拟网卡 MTU，默认 1280。
+	MTU int `yaml:"mtu"`
+	// TUN 是虚拟网卡名称，留空时 Linux 用 mtun0、Windows 用 mtun。
+	TUN string `yaml:"tun"`
+	// AllowLAN 表示是否允许其他节点访问本节点背后的局域网设备。
+	// 本期仅保留配置与下发接口，数据面暂不转发。
+	AllowLAN bool `yaml:"allow_lan"`
 }
 
 // Panel 是管理面板的偏好设置，保存后需重启面板生效。
@@ -397,6 +414,12 @@ func (c *Config) applyDefaults(want Role) {
 	if c.Publish.PortRange == "" {
 		c.Publish.PortRange = "10010-20000"
 	}
+	if c.Mesh.CIDR == "" {
+		c.Mesh.CIDR = c.Overlay.CIDR
+	}
+	if c.Mesh.MTU <= 0 || c.Mesh.MTU > 1400 {
+		c.Mesh.MTU = 1280
+	}
 	switch want {
 	case RoleServer:
 		if c.Dashboard == "" {
@@ -426,6 +449,14 @@ func (c *Config) validate(want Role) error {
 	}
 	if _, err := netip.ParseAddr(c.Overlay.ServerIP); err != nil {
 		return fmt.Errorf("overlay.server_ip: %w", err)
+	}
+	if c.Mesh.CIDR != "" {
+		if _, err := netip.ParsePrefix(c.Mesh.CIDR); err != nil {
+			return fmt.Errorf("mesh.cidr: %w", err)
+		}
+	}
+	if c.Mesh.MTU < 576 || c.Mesh.MTU > 1400 {
+		return fmt.Errorf("mesh.mtu 需在 576-1400 之间")
 	}
 	if want == RoleClient && c.Node == "" {
 		return fmt.Errorf("node is required for client")

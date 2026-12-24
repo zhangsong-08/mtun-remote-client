@@ -27,6 +27,8 @@ const (
 	TypeJoinPending = "join_pending"
 	// TypeJoinDecision 服务端审批结果：同意时附带一次性下发的节点接入密码。
 	TypeJoinDecision = "join_decision"
+	// TypeNet 服务端下发的组网配置（虚拟 IP、对端公钥、中继地址与访问策略）。
+	TypeNet = "net"
 )
 
 // JoinPending 告知客户端申请已进入服务端待批准队列。
@@ -74,6 +76,12 @@ type Register struct {
 	OS      string        `json:"os,omitempty"`
 	Path    string        `json:"path,omitempty"`
 	Publish []PublishRule `json:"publish,omitempty"`
+	// MeshPubKey 是本机组网公钥（X25519，base64），用于其他节点计算端到端密钥。
+	MeshPubKey string `json:"mesh_pubkey,omitempty"`
+	// MeshReady 表示本机虚拟网卡已经就绪（否则服务端仍下发配置，但标记为不可达）。
+	MeshReady bool `json:"mesh_ready,omitempty"`
+	// MeshAllowLAN 是本机声明「是否允许其他节点访问我背后的局域网设备」。
+	MeshAllowLAN bool `json:"mesh_allow_lan,omitempty"`
 }
 
 type Heartbeat struct {
@@ -174,6 +182,58 @@ type PeerNode struct {
 // Peers 是服务端按请求者过滤后推送的节点与共享规则。
 type Peers struct {
 	Nodes []PeerNode `json:"nodes"`
+}
+
+// PortRange 是允许访问的端口区间（含两端），From=To 表示单个端口。
+type PortRange struct {
+	From int `json:"from" yaml:"from"`
+	To   int `json:"to" yaml:"to"`
+}
+
+// Contains 判断端口是否落在区间内。
+func (p PortRange) Contains(port int) bool {
+	return port >= p.From && port <= p.To
+}
+
+// MeshPolicy 是「谁能访问本节点」的组网访问策略。
+// 默认全空表示任何已接入节点都可以访问本节点的虚拟 IP，但不转发内网设备。
+type MeshPolicy struct {
+	// AllowNodes 为允许访问本节点的源节点 ID；为空表示不限制来源节点。
+	AllowNodes []string `json:"allow_nodes,omitempty" yaml:"allow_nodes,omitempty"`
+	// AllowCIDRs 为允许访问的目标网段（含本节点虚拟 IP 时自动放行）；为空表示仅本机虚拟 IP。
+	AllowCIDRs []string `json:"allow_cidrs,omitempty" yaml:"allow_cidrs,omitempty"`
+	// AllowPorts 为允许访问的端口区间；为空表示不限制端口。
+	AllowPorts []PortRange `json:"allow_ports,omitempty" yaml:"allow_ports,omitempty"`
+	// AllowLAN 表示是否允许其他节点访问本节点背后的局域网设备。
+	// 本期只做配置与下发接口，数据面暂不实现转发。
+	AllowLAN bool `json:"allow_lan" yaml:"allow_lan"`
+	// Subnets 是本节点声明的内网网段，仅用于展示与后续转发规划。
+	Subnets []string `json:"subnets,omitempty" yaml:"subnets,omitempty"`
+}
+
+// NetPeer 是组网视图里的对端节点。
+type NetPeer struct {
+	NodeID     string `json:"node_id"`
+	OverlayIP  string `json:"overlay_ip"`
+	NodePubKey string `json:"node_pubkey"`
+	Online     bool   `json:"online"`
+	AllowLAN   bool   `json:"allow_lan"`
+}
+
+// NetConfig 是服务端下发给单个节点的组网配置。
+type NetConfig struct {
+	// Enabled 表示服务端是否已为该节点启用组网。
+	Enabled bool `json:"enabled"`
+	// SelfIP 是本节点在虚拟网段中的地址，CIDR 是整段（如 100.64.0.0/10）。
+	SelfIP string `json:"self_ip"`
+	CIDR   string `json:"cidr"`
+	MTU    int    `json:"mtu"`
+	// RelayAddr 是服务端 UDP 中继地址，RelayToken 用于注册校验。
+	RelayAddr  string `json:"relay_addr"`
+	RelayToken string `json:"relay_token"`
+	// Peers 只包含同样具备组网公钥的其他节点。
+	Peers  []NetPeer  `json:"peers"`
+	Policy MeshPolicy `json:"policy"`
 }
 
 // AclUpdate 是服务端要求客户端修改某条规则的可见范围并落盘。

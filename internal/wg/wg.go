@@ -18,7 +18,8 @@ type Device interface {
 	Stats() Stats
 }
 
-// Noop 让骨架在无 TUN 权限时也能跑通控制面。
+// Noop 是保留的数据面占位：当前组网由 internal/mesh（自研加密 UDP + 中继）实现，
+// 这里不接管任何流量。后续若接入 wireguard-go，可替换为真实设备。
 type Noop struct {
 	log *slog.Logger
 }
@@ -28,7 +29,7 @@ func NewNoop(log *slog.Logger) *Noop {
 }
 
 func (n *Noop) Up() error {
-	n.log.Info("wireguard disabled in skeleton: TUN will be enabled in M1")
+	n.log.Debug("wireguard 数据面未启用：组网由 internal/mesh 提供")
 	return nil
 }
 

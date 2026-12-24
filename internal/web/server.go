@@ -136,6 +136,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/api/nodes/kick", s.handleKick)
 	mux.HandleFunc("/api/nodes/rules", s.handleRuleChange)
 	mux.HandleFunc("/api/nodes/access", s.handleNodeAccess)
+	mux.HandleFunc("/api/nodes/mesh", s.handleNodeMesh)
+	mux.HandleFunc("/api/mesh", s.handleMesh)
 	mux.HandleFunc("/api/nodes/unban", s.handleUnban)
 	mux.HandleFunc("/api/nodes/password", s.handleNodePassword)
 	mux.HandleFunc("/api/nodes/password/default", s.handleDefaultPassword)
@@ -363,6 +365,9 @@ type nodeView struct {
 	Access          access.Policy      `json:"access"`
 	Usage           usageView          `json:"usage"`
 	Rules           []proto.RuleStatus `json:"rules"`
+	// 组网字段：MeshReady 表示客户端虚拟网卡已就绪，Mesh 是该节点的访问策略。
+	MeshReady bool             `json:"mesh_ready"`
+	Mesh      proto.MeshPolicy `json:"mesh"`
 }
 
 // usageView 是节点流量用量的展示形态（MB），Exceeded 表示已达配额、新连接会被拒绝。
@@ -595,6 +600,10 @@ func (s *Server) handleNodes(w http.ResponseWriter, _ *http.Request) {
 			Access:          policy,
 			Usage:           s.nodeUsageView(n.ID, policy),
 			Rules:           s.nodeRules(n),
+			MeshReady:       n.MeshReady,
+		}
+		if s.ctl != nil {
+			view.Mesh = s.ctl.MeshPolicyOf(n.ID)
 		}
 		if policy.Permanent {
 			view.Banned = true

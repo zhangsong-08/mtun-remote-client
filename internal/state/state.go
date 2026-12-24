@@ -27,17 +27,23 @@ type Node struct {
 	Publish   []proto.PublishRule
 	LastSeen  time.Time
 	Online    bool
+	// MeshPubKey 是节点上报的组网公钥（X25519，base64），为空表示未启用组网。
+	MeshPubKey string
+	// MeshReady 表示节点虚拟网卡是否已就绪。
+	MeshReady bool
 }
 
 type Update struct {
-	ID        string
-	PublicKey string
-	OS        string
-	ClientIP  string
-	Path      string
-	Endpoints []string
-	Publish   []proto.PublishRule
-	Now       time.Time
+	ID         string
+	PublicKey  string
+	OS         string
+	ClientIP   string
+	Path       string
+	Endpoints  []string
+	Publish    []proto.PublishRule
+	MeshPubKey string
+	MeshReady  bool
+	Now        time.Time
 }
 
 type Stats struct {
@@ -109,6 +115,10 @@ func (r *Registry) Upsert(in Update) {
 	if in.Publish != nil {
 		n.Publish = append([]proto.PublishRule(nil), in.Publish...)
 	}
+	if in.MeshPubKey != "" {
+		n.MeshPubKey = in.MeshPubKey
+	}
+	n.MeshReady = in.MeshReady
 	n.LastSeen = in.Now
 }
 
@@ -213,6 +223,29 @@ func (r *Registry) PeersFor(nodeID string) []proto.PeerNode {
 			})
 		}
 		out = append(out, pn)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].NodeID < out[j].NodeID })
+	return out
+}
+
+// MeshPeersFor 返回其他已上报组网公钥的节点，供组网数据面建路由。
+// AllowLAN 由调用方按策略存储补齐，Registry 本身不持有访问策略。
+func (r *Registry) MeshPeersFor(nodeID string) []proto.NetPeer {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	now := time.Now()
+	out := make([]proto.NetPeer, 0, len(r.nodes))
+	for id, n := range r.nodes {
+		if id == nodeID || n.MeshPubKey == "" || n.OverlayIP == "" {
+			continue
+		}
+		out = append(out, proto.NetPeer{
+			NodeID:     n.ID,
+			OverlayIP:  n.OverlayIP,
+			NodePubKey: n.MeshPubKey,
+			Online:     now.Sub(n.LastSeen) <= onlineWindow,
+		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].NodeID < out[j].NodeID })
 	return out

@@ -42,6 +42,8 @@ var sidecarSuffixes = []string{
 	".rules.json",
 	".nodepass.json",
 	".traffic.json",
+	// 组网密钥：丢失后其他节点无法解密本机流量，必须随配置一起备份。
+	".netkey",
 }
 
 // Archive 是备份文件的 JSON 信封。

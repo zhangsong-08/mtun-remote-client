@@ -11,6 +11,7 @@ import (
 	"mtun/internal/agent"
 	"mtun/internal/clientweb"
 	"mtun/internal/config"
+	"mtun/internal/mesh"
 	"mtun/internal/punch"
 	"mtun/internal/version"
 	"mtun/internal/wg"
@@ -57,6 +58,28 @@ func RunClient(ctx context.Context, cfg *config.Config, cfgPath string, log *slo
 	start("path", path.Run)
 
 	ag := agent.New(cfg, cfgPath, joinSeed, version.Version, log)
+
+	// 组网：本地生成/加载 X25519 密钥，服务端下发虚拟 IP 后再创建虚拟网卡。
+	if cfg.Mesh.Enabled {
+		keys, keyErr := mesh.LoadOrCreateKey(cfgPath + ".netkey")
+		if keyErr != nil {
+			log.Warn("组网密钥不可用，组网停用", "err", keyErr)
+		} else if eng, engErr := mesh.New(mesh.Options{
+			NodeID:  cfg.Node,
+			Keys:    keys,
+			Enabled: true,
+			TunName: cfg.Mesh.TUN,
+			MTU:     cfg.Mesh.MTU,
+			Log:     log,
+		}); engErr != nil {
+			log.Warn("组网引擎初始化失败，组网停用", "err", engErr)
+		} else {
+			ag.SetMesh(eng)
+			defer eng.Close()
+			start("mesh", eng.Run)
+		}
+	}
+
 	webSrv, err := clientweb.New(cfg.Dashboard, ag, cfgPath, log)
 	if err != nil {
 		return err

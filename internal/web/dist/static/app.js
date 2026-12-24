@@ -25,9 +25,10 @@ const state = {
   trendNode: "",
   trendSig: "",
   selectedRules: new Set(),
+  mesh: null,
 };
 
-const ROUTES = new Set(["overview", "nodes", "sessions", "rules", "crypto", "panel", "backup", "update"]);
+const ROUTES = new Set(["overview", "nodes", "sessions", "rules", "mesh", "crypto", "panel", "backup", "update"]);
 
 async function getJSON(url) {
   const res = await fetch(url, { credentials: "same-origin" });
@@ -1600,6 +1601,135 @@ async function toggleAutostart() {
   }
 }
 
+// ==== 异地组网 ====
+
+function meshCard(label, value, cls) {
+  const box = document.createElement("div");
+  box.className = "card";
+  const l = document.createElement("div");
+  l.className = "label";
+  l.textContent = label;
+  const v = document.createElement("div");
+  v.className = "value" + (cls ? " " + cls : "");
+  v.textContent = value;
+  box.appendChild(l);
+  box.appendChild(v);
+  return box;
+}
+
+// portRangesText 把端口区间列表转成展示文本（forPrompt 时留空表示不限）。
+function portRangesText(list, forPrompt) {
+  if (!list || !list.length) return forPrompt ? "" : "不限";
+  return list.map((r) => (r.from === r.to ? String(r.from) : `${r.from}-${r.to}`)).join(", ");
+}
+
+// parsePortRanges 解析 "80,443,8000-8100" 形式的端口区间。
+function parsePortRanges(text) {
+  const out = [];
+  for (const raw of text.split(/[,，\s]+/)) {
+    const item = raw.trim();
+    if (!item) continue;
+    const matched = /^(\d+)(?:-(\d+))?$/.exec(item);
+    if (!matched) throw new Error(`端口格式错误：${item}`);
+    const from = Number(matched[1]);
+    const to = matched[2] ? Number(matched[2]) : from;
+    if (from < 1 || to > 65535) throw new Error(`端口需在 1-65535 之间：${item}`);
+    out.push({ from, to });
+  }
+  return out;
+}
+
+async function loadMesh() {
+  try {
+    const data = await getJSON("/api/mesh");
+    state.mesh = data;
+    renderMesh();
+  } catch (err) {
+    setMsg("mesh-msg", err.message);
+  }
+}
+
+function renderMesh() {
+  const data = state.mesh || { nodes: [] };
+  const nodes = data.nodes || [];
+  const cards = $("mesh-cards");
+  cards.replaceChildren();
+  cards.appendChild(meshCard("组网状态", data.enabled ? "已启用" : "未启用", data.enabled ? "ok" : "bad"));
+  cards.appendChild(meshCard("虚拟网段", data.cidr || "-", "small"));
+  cards.appendChild(meshCard("UDP 中继", data.relay || "-", "small"));
+  cards.appendChild(meshCard("网卡就绪", `${nodes.filter((n) => n.ready).length} / ${nodes.length}`));
+
+  const tbody = $("mesh-rows");
+  tbody.replaceChildren();
+  if (!nodes.length) {
+    emptyRow(tbody, 8, "还没有节点接入，先在客户端启用组网");
+    return;
+  }
+  for (const n of nodes) {
+    const policy = n.policy || {};
+    const tr = document.createElement("tr");
+    tr.appendChild(cell(n.id));
+    tr.appendChild(cell(n.overlay_ip || "-", true));
+    const readyTd = document.createElement("td");
+    readyTd.appendChild(badge(n.ready ? "已就绪" : n.online ? "未就绪" : "离线", n.ready ? "ok" : n.online ? "warn" : "offline"));
+    tr.appendChild(readyTd);
+    tr.appendChild(cell(policy.allow_lan ? "允许（仅声明）" : "不允许"));
+    tr.appendChild(cell((policy.allow_nodes || []).join(", ") || "不限"));
+    tr.appendChild(cell((policy.allow_cidrs || []).join(", ") || "仅本机 IP", true));
+    tr.appendChild(cell(portRangesText(policy.allow_ports), true));
+    const opTd = document.createElement("td");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn-link";
+    btn.textContent = "设置策略";
+    btn.addEventListener("click", () => editMeshPolicy(n.id));
+    opTd.appendChild(btn);
+    tr.appendChild(opTd);
+    tbody.appendChild(tr);
+  }
+}
+
+async function editMeshPolicy(nodeId) {
+  const node = ((state.mesh && state.mesh.nodes) || []).find((n) => n.id === nodeId) || {};
+  const policy = node.policy || {};
+  const nodesInput = prompt(
+    `允许访问节点 ${nodeId} 的源节点 ID（逗号分隔，留空表示不限）`,
+    (policy.allow_nodes || []).join(",")
+  );
+  if (nodesInput === null) return;
+  const cidrInput = prompt(
+    "允许访问的目标网段（逗号分隔，留空表示仅本机虚拟 IP）",
+    (policy.allow_cidrs || []).join(",")
+  );
+  if (cidrInput === null) return;
+  const portInput = prompt(
+    "允许访问的端口（如 80,443,8000-8100，留空表示不限）",
+    portRangesText(policy.allow_ports, true)
+  );
+  if (portInput === null) return;
+  let ports;
+  try {
+    ports = parsePortRanges(portInput);
+  } catch (err) {
+    setMsg("mesh-msg", err.message);
+    return;
+  }
+  const split = (v) => v.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean);
+  try {
+    await postJSON("/api/nodes/mesh", {
+      node: nodeId,
+      allow_nodes: split(nodesInput),
+      allow_cidrs: split(cidrInput),
+      allow_ports: ports,
+      subnets: policy.subnets || [],
+    });
+    setMsg("mesh-msg", `已保存 ${nodeId} 的组网策略并下发`, true);
+    await loadMesh();
+  } catch (err) {
+    setMsg("mesh-msg", err.message);
+  }
+}
+
 // ==== 备份与恢复 ====
 
 async function downloadBackup() {
@@ -1685,6 +1815,7 @@ function navigate() {
   });
   if (page === "update") loadUpdate();
   if (page === "overview") loadTrend();
+  if (page === "mesh") loadMesh();
   if (page === "sessions") loadSessions();
   if (page === "crypto") {
     renderCryptoNodes();

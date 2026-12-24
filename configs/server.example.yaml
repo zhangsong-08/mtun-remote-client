@@ -27,6 +27,15 @@ overlay:
   cidr: "100.64.0.0/10"
   server_ip: "100.64.0.1"
 
+# 异地组网：节点之间通过虚拟 IP 互访。
+# 流量经 relay（UDP）端到端加密盲转发，服务端不持有解密密钥。
+# 客户端需要虚拟网卡权限：Linux /dev/net/tun（root 或 CAP_NET_ADMIN），
+# Windows 需要管理员权限并把 wintun.dll 放在程序同目录。
+mesh:
+  enabled: false
+  cidr: "100.64.0.0/10"
+  mtu: 1280
+
 publish:
   # 自动分配公网端口时使用的端口段（规则留空时生效）；显式填写端口不受此段限制。
   port_range: "10010-20000"

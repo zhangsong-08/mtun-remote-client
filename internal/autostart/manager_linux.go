@@ -26,17 +26,17 @@ const (
 
 // enabledStates 把 systemctl is-enabled 的 stdout 映射为"是否应视为已启用开机自启"。
 var enabledStates = map[string]bool{
-	"enabled":          true,
-	"enabled-runtime":  true,
-	"alias":            true,
-	"static":           true,
-	"generated":        true,
-	"indirect":         true,
-	"disabled":         false,
-	"masked":           false,
-	"masked-runtime":   false,
-	"bad":              false,
-	"not-found":        false,
+	"enabled":         true,
+	"enabled-runtime": true,
+	"alias":           true,
+	"static":          true,
+	"generated":       true,
+	"indirect":        true,
+	"disabled":        false,
+	"masked":          false,
+	"masked-runtime":  false,
+	"bad":             false,
+	"not-found":       false,
 }
 
 // unitPath systemd unit 文件的标准位置。

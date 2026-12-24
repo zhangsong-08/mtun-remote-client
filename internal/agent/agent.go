@@ -14,6 +14,7 @@ import (
 
 	"mtun/internal/config"
 	"mtun/internal/control"
+	"mtun/internal/mesh"
 	"mtun/internal/secret"
 	"mtun/pkg/proto"
 )
@@ -37,6 +38,10 @@ type Status struct {
 	JoinMessage string           `json:"join_message,omitempty"`
 	Rules       []RuleStatus     `json:"rules"`
 	Peers       []proto.PeerNode `json:"peers"`
+	// Mesh 是组网数据面状态；未启用组网时为 nil。
+	Mesh *mesh.Status `json:"mesh,omitempty"`
+	// MeshAllowLAN 是本机声明的局域网访问开关（本期仅声明，不转发）。
+	MeshAllowLAN bool `json:"mesh_allow_lan"`
 }
 
 type RuleStatus struct {
@@ -69,6 +74,46 @@ type Agent struct {
 	since      time.Time
 	joinAsked  bool
 	joinMsg    string
+	mesh       *mesh.Engine
+}
+
+// SetMesh 注入组网引擎；为 nil 表示本机未启用组网。
+func (a *Agent) SetMesh(eng *mesh.Engine) {
+	a.mu.Lock()
+	a.mesh = eng
+	a.mu.Unlock()
+}
+
+// meshEngine 返回当前组网引擎（可能为 nil）。
+func (a *Agent) meshEngine() *mesh.Engine {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.mesh
+}
+
+// applyNet 应用服务端下发的组网配置。
+func (a *Agent) applyNet(cfg proto.NetConfig) {
+	// 服务端下发的 relay 地址可能只有端口（如 ":10002"），用本机连接的服务端主机补全。
+	cfg.RelayAddr = relayEndpoint(a.cfg.Server, cfg.RelayAddr)
+	if eng := a.meshEngine(); eng != nil {
+		eng.SetNetConfig(cfg)
+	}
+}
+
+// relayEndpoint 把只带端口的中继地址补全为服务端主机:端口。
+func relayEndpoint(server, relayAddr string) string {
+	host, port, err := net.SplitHostPort(relayAddr)
+	if err != nil {
+		return relayAddr
+	}
+	if host != "" && host != "0.0.0.0" && host != "::" {
+		return relayAddr
+	}
+	serverHost, _, err := net.SplitHostPort(server)
+	if err != nil || serverHost == "" {
+		return relayAddr
+	}
+	return net.JoinHostPort(serverHost, port)
 }
 
 func New(cfg *config.Config, cfgPath, joinSecret, version string, log *slog.Logger) *Agent {
@@ -155,6 +200,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		runCtx, cancel := context.WithCancel(ctx)
 		client := control.NewClient(server, token, a.cfg.Node, a.version, rules,
 			a.applyStatus, a.applyPeers, a.applyAcl, a.applyRules, a.log)
+		if eng := a.meshEngine(); eng != nil {
+			client.SetMesh(eng.PubKey(), eng.Ready, a.cfg.Mesh.AllowLAN, a.applyNet)
+		}
 		done := make(chan error, 1)
 		go func() { done <- client.Run(runCtx) }()
 
@@ -490,6 +538,25 @@ func (a *Agent) SetRuleVisibility(name, visibility string, visibleTo []string) e
 	return fmt.Errorf("规则 %q 不存在", name)
 }
 
+// SetAllowLAN 修改本机「允许其他节点访问局域网设备」的声明，落盘后重连让服务端同步。
+// 本期只做声明与下发接口，数据面暂不转发内网流量。
+func (a *Agent) SetAllowLAN(allow bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cfg.Mesh.AllowLAN == allow {
+		return nil
+	}
+	prev := a.cfg.Mesh.AllowLAN
+	a.cfg.Mesh.AllowLAN = allow
+	if err := config.Save(a.cfgPath, a.cfg); err != nil {
+		a.cfg.Mesh.AllowLAN = prev
+		return err
+	}
+	a.log.Info("局域网访问声明已更新", "allow_lan", allow)
+	a.trigger()
+	return nil
+}
+
 // Snapshot 汇总连接状态与规则状态，供客户端控制台轮询。
 func (a *Agent) Snapshot() Status {
 	a.mu.Lock()
@@ -514,6 +581,11 @@ func (a *Agent) Snapshot() Status {
 	if st.Peers == nil {
 		st.Peers = []proto.PeerNode{}
 	}
+	if a.mesh != nil {
+		ms := a.mesh.Status()
+		st.Mesh = &ms
+	}
+	st.MeshAllowLAN = a.cfg.Mesh.AllowLAN
 	if a.up {
 		st.ConnectedSeconds = int64(time.Since(a.since).Seconds())
 	}

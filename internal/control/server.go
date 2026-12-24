@@ -20,6 +20,7 @@ import (
 
 	"mtun/internal/access"
 	"mtun/internal/config"
+	"mtun/internal/meshpolicy"
 	"mtun/internal/nodepass"
 	"mtun/internal/pending"
 	"mtun/internal/secure"
@@ -52,6 +53,11 @@ type Server struct {
 	auditMu  sync.Mutex
 	seedUses map[string]map[string]time.Time
 	alerts   map[string]*passwordAlert
+
+	// meshMu 保护组网参数（仅启动时写入，运行期只读）。
+	meshMu sync.RWMutex
+	mesh   MeshOptions
+	policy *meshpolicy.Store
 }
 
 // clientConn 封装单个节点的控制流写入，避免状态回执与 peers 推送并发写同一编码器。
@@ -106,9 +112,18 @@ func NewServer(addr, token, cfgPath string, reg *state.Registry, tunnels *tunnel
 		} else {
 			s.passwords = st
 		}
+		policyPath := cfgPath + ".mesh.json"
+		if st, err := meshpolicy.Load(policyPath); err != nil {
+			log.Warn("读取组网策略失败，使用空策略", "path", policyPath, "err", err)
+			st, _ = meshpolicy.Load("")
+			s.policy = st
+		} else {
+			s.policy = st
+		}
 	} else {
 		s.access, _ = access.Load("")
 		s.pending, _ = pending.Load("")
+		s.policy, _ = meshpolicy.Load("")
 		s.passwords, _ = nodepass.Load("")
 	}
 	return s
@@ -208,6 +223,7 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		}
 		s.log.Info("node disconnected", "node", nodeID, "from", remote)
 		s.broadcastPeers()
+		s.broadcastNet()
 	}()
 
 	for {
@@ -266,13 +282,15 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 				}
 			}
 			s.reg.Upsert(state.Update{
-				ID:        msg.NodeID,
-				OS:        msg.OS,
-				ClientIP:  host,
-				Path:      path,
-				Endpoints: []string{remote},
-				Publish:   rules,
-				Now:       time.Now(),
+				ID:         msg.NodeID,
+				OS:         msg.OS,
+				ClientIP:   host,
+				Path:       path,
+				Endpoints:  []string{remote},
+				Publish:    rules,
+				MeshPubKey: msg.MeshPubKey,
+				MeshReady:  msg.MeshReady,
+				Now:        time.Now(),
 			})
 			// 同一接入密码换设备时，新设备接管冲突的公网端口（原设备保持在线）。
 			// 只对「节点独立密码」生效，共享的默认密码不允许互相抢占端口。
@@ -295,6 +313,12 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 				return
 			}
 			s.addConn(msg.NodeID, cc)
+			// 客户端每次注册都会带上自己的局域网访问开关，作为「被访问方」的声明。
+			if s.policy != nil {
+				if err := s.policy.SetAllowLAN(msg.NodeID, msg.MeshAllowLAN); err != nil {
+					s.log.Warn("保存组网局域网开关失败", "node", msg.NodeID, "err", err)
+				}
+			}
 			s.log.Info("node registered", "node", msg.NodeID, "from", remote, "rules", len(rules))
 			if err := s.sendStatus(cc, msg.NodeID, statuses); err != nil {
 				return
@@ -338,6 +362,7 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 				s.log.Info("已按接入密码同步原节点配置", "owner", owner, "node", msg.NodeID, "rules", len(sync))
 			}
 			s.broadcastPeers()
+			s.broadcastNet()
 
 		case proto.TypeHeartbeat:
 			if nodeID == "" {

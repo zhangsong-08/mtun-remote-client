@@ -335,6 +335,19 @@ Invoke-RestMethod -Uri "$base/api/status" -Headers $h
 
 成功返回 `{"ok":true,"removed":2}`；选中的规则都不存在时返回 `400`。
 
+### 4.5.2 POST /api/mesh/lan
+
+声明本机是否允许其他节点访问自己的局域网设备（本期仅记录与下发，数据面不转发）。
+
+```json
+{"allow_lan": true}
+```
+
+成功返回 `{"ok":true,"allow_lan":true}`。改动会落盘到配置文件的 `mesh.allow_lan` 并重连服务端，
+服务端在下次注册时同步该声明。`GET /api/status` 的 `mesh` 字段返回组网数据面状态
+（`ready / self_ip / cidr / device / relay / tx_bytes / rx_bytes / dropped / error`），
+`mesh_allow_lan` 回显当前声明。
+
 ### 4.6 GET /api/autostart
 
 查询 Windows 开机自启动状态。
@@ -661,6 +674,48 @@ Invoke-RestMethod -Uri "$base/api/status" -Headers $h
   - 返回 `{"ok":true,"files":["server.yaml",...],"restarting":true}`；
     自动重启失败时返回 `restarting:false` 并提示手动重启。
 - 命令行等价操作：`mtun backup` / `mtun restore`，见第 7 节。
+
+### 5.16 GET /api/mesh
+
+返回组网概览与各节点访问策略（面板「异地组网」页）。
+
+```json
+{
+  "enabled": true,
+  "cidr": "100.64.0.0/10",
+  "mtu": 1280,
+  "relay": ":10002",
+  "tun": "",
+  "nodes": [
+    {"id":"nas","overlay_ip":"100.64.0.2","online":true,"ready":true,
+     "policy":{"allow_nodes":["office-pc"],"allow_cidrs":["10.0.0.0/8"],
+               "allow_ports":[{"from":8000,"to":8100}],"allow_lan":false}}
+  ]
+}
+```
+
+`enabled` 来自服务端配置的 `mesh.enabled`；`ready` 表示该客户端虚拟网卡已就绪。
+`relay` 只是监听地址（如 `:10002`），客户端会用自己连接的服务端主机补全。
+
+### 5.17 POST /api/nodes/mesh
+
+保存指定节点的组网访问策略，并立即通过控制面下发（`type=net`）。
+
+```json
+{
+  "node": "nas",
+  "allow_nodes": ["office-pc"],
+  "allow_cidrs": ["10.0.0.0/8"],
+  "allow_ports": [{"from": 8000, "to": 8100}],
+  "subnets": ["192.168.1.0/24"]
+}
+```
+
+- `allow_nodes` 为空表示不限来源节点；`allow_cidrs` 为空表示只允许访问本机虚拟 IP；
+  `allow_ports` 为空表示不限端口；`from=to` 表示单个端口。
+- 校验：网段必须是合法 CIDR，端口需在 1-65535 之间，非法返回 `400`。
+- `allow_lan` 不由该接口修改：它由客户端在注册时声明（见 4.5.2）。
+- 返回 `{"ok":true,"policy":{...}}`，为归一化（排序去重）后的策略。
 
 ---
 

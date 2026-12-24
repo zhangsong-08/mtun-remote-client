@@ -183,6 +183,19 @@
           <span class="muted">经服务端中继可见的其他客户端，以及它们对你共享的规则</span>
         </div>
         <div class="panel">
+          <div class="panel-head">
+            <h2>异地组网</h2>
+            <span class="muted" id="mesh-state">未启用</span>
+          </div>
+          <div class="kv muted" id="mesh-info" style="padding: 0 16px 12px; font-size: 12px; line-height: 1.8;"></div>
+          <label class="switch-row" style="display: flex; align-items: center; gap: 8px; padding: 0 16px 12px;">
+            <input type="checkbox" id="mesh-allow-lan">
+            <span>允许其他节点访问我的局域网设备</span>
+            <span class="muted">本期仅记录声明，数据面暂不转发</span>
+          </label>
+          <div class="form-msg" id="mesh-msg"></div>
+        </div>
+        <div class="panel">
           <div class="toolbar">
             <input id="peer-search" class="search" placeholder="搜索节点、覆盖 IP、规则名或端口">
             <span class="spacer"></span>

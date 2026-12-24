@@ -30,3 +30,13 @@ publish:
 
 routes:
   - "192.168.1.0/24"
+
+# 异地组网：启用后本机会创建虚拟网卡，用服务端分配的 100.64.x.x 与其他节点互访。
+# Linux 需要 root 或 CAP_NET_ADMIN；Windows 需要管理员权限 + wintun.dll。
+mesh:
+  enabled: false
+  mtu: 1280
+  # 虚拟网卡名称，留空时 Linux 用 mtun0、Windows 用 mtun
+  tun: ""
+  # 允许其他节点访问本机背后的局域网设备（本期仅声明，数据面暂不转发）
+  allow_lan: false

@@ -17,6 +17,7 @@
         <a href="#/nodes" data-page="nodes">节点</a>
         <a href="#/sessions" data-page="sessions">实时会话</a>
         <a href="#/rules" data-page="rules">转发规则</a>
+        <a href="#/mesh" data-page="mesh">异地组网</a>
         <a href="#/crypto" data-page="crypto">加密</a>
         <a href="#/panel" data-page="panel">面板管理</a>
         <a href="#/backup" data-page="backup">备份与恢复</a>
@@ -255,6 +256,39 @@
               <tbody id="rule-rows"></tbody>
             </table>
           </div>
+        </div>
+      </section>
+
+      <section class="page" id="page-mesh" hidden>
+        <div class="page-head">
+          <h1>异地组网</h1>
+          <span class="muted">节点之间通过虚拟 IP 互访，IP 包端到端加密后由服务端 UDP 中继盲转发</span>
+        </div>
+        <div class="note">组网需要客户端具备虚拟网卡权限：Linux 需 root 或 CAP_NET_ADMIN（/dev/net/tun），Windows 需管理员权限并把 wintun.dll 放在程序同目录。未就绪的节点只保留端口转发，不影响互访配置。</div>
+        <div class="card-row" id="mesh-cards"></div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>节点与访问策略</h2>
+            <span class="muted">「允许局域网」由客户端自己声明，本期仅记录不转发</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>节点</th>
+                  <th>虚拟 IP</th>
+                  <th>虚拟网卡</th>
+                  <th>允许局域网</th>
+                  <th>允许来源节点</th>
+                  <th>允许网段</th>
+                  <th>允许端口</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="mesh-rows"></tbody>
+            </table>
+          </div>
+          <div class="form-msg" id="mesh-msg"></div>
         </div>
       </section>
 

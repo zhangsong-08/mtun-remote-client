@@ -129,8 +129,19 @@ mtun rule delete -c client.yaml -name web
 | 概览 | 连接状态、节点 ID、覆盖 IP、连接时长、规则状态 |
 | 服务端 | 服务端地址与接入密码（留空密码 = 申请接入） |
 | 端口转发 | 增删改本机发布规则；勾选后可批量删除 |
-| 网络 | 可见的其他节点与共享规则 |
+| 网络 | 可见的其他节点与共享规则；组网状态、虚拟 IP 与「允许访问局域网」开关 |
 | 版本更新 | 一键升级并自动重启 |
+
+### 异地组网（可选）
+
+在 `client.yaml` 打开 `mesh.enabled: true` 并重启，本机会获得服务端分配的虚拟 IP（`100.64.x.x`），
+可直接用该 IP 访问其他节点。需要虚拟网卡权限：
+
+- Linux：进程需 root 或 `CAP_NET_ADMIN`（需要 `/dev/net/tun`，并调用 `ip` 命令）
+- Windows：以管理员身份运行，并把 `wintun.dll` 放到 `mtun.exe` 同目录
+
+不满足条件时只关闭组网，端口转发与控制台照常工作；控制台「网络」页会显示「网卡不可用」及原因。
+「允许访问局域网设备」开关本期只做声明与上报，数据面暂不把流量转发到本机内网。
 
 ---
 
@@ -144,8 +155,7 @@ mtun rule add|list|delete -c client.yaml ...
 mtun passwd  -c client.yaml        # 本机面板登录密码
 mtun backup  -c client.yaml -o client-backup.json   # 导出配置与接入密码
 mtun restore -c client.yaml -f client-backup.json   # 覆盖恢复，重启后生效
-mtun update  [-check] -c client.yaml
-mtun version
+mtun update  [-check] -c client.yamlmtun version
 ```
 
 ---

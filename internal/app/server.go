@@ -5,6 +5,8 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -18,6 +20,15 @@ import (
 	"mtun/internal/version"
 	"mtun/internal/web"
 )
+
+// randomSecret 生成 32 字节随机令牌（十六进制），用于 UDP 中继注册校验。
+func randomSecret() (string, error) {
+	var buf [32]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", fmt.Errorf("生成中继令牌失败: %w", err)
+	}
+	return hex.EncodeToString(buf[:]), nil
+}
 
 func RunServer(ctx context.Context, cfg *config.Config, cfgPath string, log *slog.Logger) error {
 	joinSeed, err := config.LoadJoinSecret(cfgPath)
@@ -43,6 +54,23 @@ func RunServer(ctx context.Context, cfg *config.Config, cfgPath string, log *slo
 	ctl := control.NewServer(cfg.Control, joinSeed, cfgPath, reg, tunnels, log)
 	// 访问策略（配额/带宽）以服务端 access 存储为权威来源，转发路径据此强制。
 	tunnels.SetPolicyProvider(ctl.AccessPolicy)
+
+	// 组网中继令牌：服务端启动时随机生成，仅通过 TLS 控制面下发给已认证节点。
+	relayToken, err := randomSecret()
+	if err != nil {
+		return err
+	}
+	ctl.SetMesh(control.MeshOptions{
+		Enabled:    cfg.Mesh.Enabled,
+		CIDR:       cfg.Mesh.CIDR,
+		MTU:        cfg.Mesh.MTU,
+		RelayAddr:  cfg.Relay,
+		RelayToken: relayToken,
+	})
+	if cfg.Mesh.Enabled {
+		log.Info("组网已启用", "cidr", cfg.Mesh.CIDR, "relay", cfg.Relay, "mtu", cfg.Mesh.MTU)
+	}
+
 	webSrv, err := web.New(cfg, reg, tunnels, ctl, version.Version, cfgPath, log)
 	if err != nil {
 		return err
@@ -64,7 +92,7 @@ func RunServer(ctx context.Context, cfg *config.Config, cfgPath string, log *slo
 	}
 
 	start("control", ctl.Run)
-	start("relay", relay.New(cfg.Relay, log).Run)
+	start("relay", relay.New(cfg.Relay, relayToken, log).Run)
 
 	for _, rule := range cfg.Publish.Rules {
 		if rule.Listen <= 0 {

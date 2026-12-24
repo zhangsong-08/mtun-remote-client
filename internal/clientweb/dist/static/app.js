@@ -348,6 +348,7 @@ function renderStatus(status) {
 
   $("node-id").textContent = status.node_id || status.node || "-";
   $("overlay").textContent = status.overlay_ip || "-";
+  renderMeshStatus(status);
   $("uptime").textContent = status.connected ? fmtDuration(status.connected_seconds) : "-";
 
   $("info-server").textContent = status.server || "未配置";
@@ -376,6 +377,50 @@ function renderStatus(status) {
 
   renderRules(status.rules || []);
   renderPeers(status.peers || [], status.server);
+}
+
+// renderMeshStatus 渲染组网状态与局域网访问开关（未启用组网时禁用开关）。
+function renderMeshStatus(status) {
+  const stateEl = $("mesh-state");
+  const infoEl = $("mesh-info");
+  const toggle = $("mesh-allow-lan");
+  const mesh = status.mesh;
+  if (!mesh) {
+    stateEl.textContent = "未启用（在配置中设置 mesh.enabled: true）";
+    infoEl.textContent = "启用后本机将创建虚拟网卡，通过服务端 UDP 中继与其他节点互相访问。";
+    toggle.checked = !!status.mesh_allow_lan;
+    toggle.disabled = true;
+    return;
+  }
+  if (mesh.ready) {
+    stateEl.textContent = `已启用 · ${mesh.self_ip || "-"}`;
+    stateEl.className = "muted";
+  } else {
+    stateEl.textContent = mesh.error ? "网卡不可用（组网降级）" : "等待服务端下发组网配置";
+    stateEl.className = "muted";
+  }
+  const lines = [
+    `虚拟 IP：${mesh.self_ip || "-"}　网段：${mesh.cidr || "-"}`,
+    `虚拟网卡：${mesh.device || "-"}　中继：${mesh.relay || "-"}`,
+    `收 / 发：${fmtBytes(mesh.rx_bytes || 0)} / ${fmtBytes(mesh.tx_bytes || 0)}　丢包：${mesh.dropped || 0}`,
+  ];
+  if (mesh.error) lines.push(`原因：${mesh.error}`);
+  infoEl.textContent = lines.join("\n");
+  infoEl.style.whiteSpace = "pre-line";
+  toggle.checked = !!status.mesh_allow_lan;
+  toggle.disabled = false;
+}
+
+async function saveMeshAllowLAN(allow) {
+  setMsg("mesh-msg", "");
+  try {
+    await postJSON("/api/mesh/lan", { allow_lan: allow });
+    setMsg("mesh-msg", allow ? "已声明允许访问局域网（暂不转发）" : "已关闭局域网访问", true);
+    await refresh();
+  } catch (err) {
+    setMsg("mesh-msg", err.message);
+    await refresh();
+  }
 }
 
 async function refresh() {
@@ -661,6 +706,7 @@ $("rule-select-all").addEventListener("change", (event) => {
   renderRules(rules);
 });
 $("batch-delete").addEventListener("click", batchDeleteRules);
+$("mesh-allow-lan").addEventListener("change", (event) => saveMeshAllowLAN(event.target.checked));
 $("btn-check").addEventListener("click", loadUpdate);
 $("btn-update").addEventListener("click", applyUpdate);
 $("btn-autostart").addEventListener("click", toggleAutostart);
