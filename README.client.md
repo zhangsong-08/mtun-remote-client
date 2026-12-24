@@ -138,7 +138,9 @@ mtun rule delete -c client.yaml -name web
 可直接用该 IP 访问其他节点。需要虚拟网卡权限：
 
 - Linux：进程需 root 或 `CAP_NET_ADMIN`（需要 `/dev/net/tun`，并调用 `ip` 命令）
-- Windows：以管理员身份运行，并把 `wintun.dll` 放到 `mtun.exe` 同目录
+- Windows：以管理员身份运行即可，`wintun.dll` 已内置并在首次启用组网时释放到
+  `%LOCALAPPDATA%\mtun\wintun\amd64\`（或 `arm64\`）；如需替换版本，把 `wintun.dll` 放到
+  `mtun.exe` 同目录即可优先使用
 
 不满足条件时只关闭组网，端口转发与控制台照常工作；控制台「网络」页会显示「网卡不可用」及原因。
 「允许访问局域网设备」开关本期只做声明与上报，数据面暂不把流量转发到本机内网。

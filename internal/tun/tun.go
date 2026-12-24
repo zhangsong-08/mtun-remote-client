@@ -7,7 +7,6 @@ package tun
 
 import (
 	"errors"
-	"fmt"
 )
 
 // Device 是一块 TUN 虚拟网卡，Read/Write 以单个 IP 包为单位。
@@ -49,7 +48,8 @@ func Open(cfg Config) (Device, error) {
 	}
 	dev, err := openDevice(cfg)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnsupported, err)
+		// 保留原始原因（如缺少管理员权限、驱动加载失败），便于面板直接展示。
+		return nil, err
 	}
 	return dev, nil
 }

@@ -30,7 +30,7 @@ overlay:
 # 异地组网：节点之间通过虚拟 IP 互访。
 # 流量经 relay（UDP）端到端加密盲转发，服务端不持有解密密钥。
 # 客户端需要虚拟网卡权限：Linux /dev/net/tun（root 或 CAP_NET_ADMIN），
-# Windows 需要管理员权限并把 wintun.dll 放在程序同目录。
+# Windows 需要管理员权限；wintun.dll 已内置，首次启用时自动释放到 %LOCALAPPDATA%。
 mesh:
   enabled: false
   cidr: "100.64.0.0/10"

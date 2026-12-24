@@ -330,7 +330,7 @@ mesh:
 | 平台 | 条件 |
 | --- | --- |
 | Linux | `/dev/net/tun` 可用，进程有 root 或 `CAP_NET_ADMIN`（`ip addr` 需要） |
-| Windows | 管理员权限运行，并把 `wintun.dll` 放在 `mtun.exe` 同目录 |
+| Windows | 以管理员权限运行（`wintun.dll` 已内置，首次运行自动释放到 `%LOCALAPPDATA%\mtun\wintun\`；也可放 `mtun.exe` 同目录覆盖版本） |
 
 不满足时**只降级组网**：日志提示「虚拟网卡不可用」，端口转发、控制台等其余功能不受影响，
 服务端「异地组网」页会显示该节点未就绪。
