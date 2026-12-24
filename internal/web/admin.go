@@ -458,7 +458,7 @@ func (s *Server) handleNodePassword(w http.ResponseWriter, r *http.Request) {
 			"updated_at": entry.UpdatedAt,
 		})
 	case "random":
-		pw, entry, err := s.ctl.SetNodeRandomPassword(node)
+		pw, entry, pushed, err := s.ctl.SetNodeRandomPassword(node)
 		if err != nil {
 			webx.WriteError(w, http.StatusBadRequest, err)
 			return
@@ -469,9 +469,11 @@ func (s *Server) handleNodePassword(w http.ResponseWriter, r *http.Request) {
 			"set":        true,
 			"password":   pw,
 			"updated_at": entry.UpdatedAt,
+			"pushed":     pushed,
+			"warning":    passwordSyncWarning(pushed),
 		})
 	case "set":
-		entry, err := s.ctl.SetNodePassword(node, req.Password)
+		entry, pushed, err := s.ctl.SetNodePassword(node, req.Password)
 		if err != nil {
 			webx.WriteError(w, http.StatusBadRequest, err)
 			return
@@ -481,16 +483,33 @@ func (s *Server) handleNodePassword(w http.ResponseWriter, r *http.Request) {
 			"node":       node,
 			"set":        true,
 			"updated_at": entry.UpdatedAt,
+			"pushed":     pushed,
+			"warning":    passwordSyncWarning(pushed),
 		})
 	case "clear":
-		if err := s.ctl.ClearNodePassword(node); err != nil {
+		pushed, err := s.ctl.ClearNodePassword(node)
+		if err != nil {
 			webx.WriteError(w, http.StatusInternalServerError, err)
 			return
 		}
-		webx.WriteJSON(w, map[string]any{"ok": true, "node": node, "set": false})
+		webx.WriteJSON(w, map[string]any{
+			"ok":         true,
+			"node":       node,
+			"set":        false,
+			"pushed":     pushed,
+			"warning":    passwordSyncWarning(pushed),
+		})
 	default:
 		webx.WriteError(w, http.StatusBadRequest, errors.New("action 只能是 show/random/set/clear"))
 	}
+}
+
+// passwordSyncWarning 提示管理员：节点离线时新密码不会自动同步到客户端。
+func passwordSyncWarning(pushed bool) string {
+	if pushed {
+		return ""
+	}
+	return "节点当前离线，新密码已保存到服务端但无法自动同步；客户端下次连接前需手动更新密码"
 }
 
 // handleJoinRequests 管理「无密码申请接入」：

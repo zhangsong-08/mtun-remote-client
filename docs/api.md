@@ -45,7 +45,10 @@ mtun pin -c configs/server.yaml -new 123456
 
 连续 5 次输入错误会锁定 60 秒。
 
-> 当前的接入密码是全服务端共享的一个值。按用户单独设置接入密码的功能尚未实现，规划中。
+> 接入密码支持两种粒度：全服务端共享的默认密码（`<server.yaml>.join`）与按节点独立的密码
+> （`<server.yaml>.nodepass.json`）。节点设置独立密码后，必须以独立密码握手；默认密码是否允许未设置独立密码的节点使用，
+> 由「允许默认密码接入」开关控制。通过面板设置、重置或清除独立密码时，在线节点会收到 `password_update`
+> 消息并按新密码自动重连；离线节点需在客户端手动更新密码。
 
 ---
 
@@ -609,9 +612,13 @@ Invoke-RestMethod -Uri "$base/api/status" -Headers $h
   | 取值 | 说明 | 返回 |
   | --- | --- | --- |
   | `show` | 查看该节点的接入密码（可反复查看，不限次数） | `{"ok":true,"node":"PC-1","set":true,"password":"...","updated_at":"..."}`；未设置时 `{"set":false}` |
-  | `random` | 随机生成 32 位密码并保存 | `{"ok":true,"node":"PC-1","set":true,"password":"...","updated_at":"..."}` |
-  | `set` | 使用 `password` 字段指定密码（≥8 位） | `{"ok":true,"node":"PC-1","set":true,"updated_at":"..."}` |
-  | `clear` | 删除独立密码，回落到默认密码策略 | `{"ok":true,"node":"PC-1","set":false}` |
+  | `random` | 随机生成 32 位密码并保存 | `{"ok":true,"node":"PC-1","set":true,"password":"...","updated_at":"...","pushed":true}` |
+  | `set` | 使用 `password` 字段指定密码（≥8 位） | `{"ok":true,"node":"PC-1","set":true,"updated_at":"...","pushed":true}` |
+  | `clear` | 删除独立密码，回落到默认密码策略 | `{"ok":true,"node":"PC-1","set":false,"pushed":true}` |
+
+  `pushed` 表示新密码是否已通过控制流推送给在线客户端；为 `false` 时返回 `warning`，
+  提示节点离线、客户端下次连接前需手动更新密码。客户端收到 `password_update` 消息后会保存
+  新密码并立即重连，无需人工干预。
 
   为支持「随时查看」，`<配置>.nodepass.json`（0600）同时保存密码哈希（PBKDF2-SHA256，握手校验用）
   与明文；该文件只在服务端本机可读，泄露等同于泄露节点接入密码。

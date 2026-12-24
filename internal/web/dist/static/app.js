@@ -519,7 +519,12 @@ async function submitCryptoPassword(event) {
     setMsg("crypto-msg", "已生成随机密码；该密码可随时在本页查看", true);
   } else {
     hideCryptoResult();
-    setMsg("crypto-msg", "已保存，节点下次连接时生效，可随时查看", true);
+    setMsg("crypto-msg", "已保存，可随时查看", true);
+  }
+  if (data.warning) {
+    setMsg("crypto-msg", data.warning);
+  } else if (data.pushed) {
+    setMsg("crypto-msg", "已同步给在线客户端，客户端会用新密码自动重连", true);
   }
   await refresh();
 }
@@ -531,7 +536,13 @@ async function clearCryptoPassword() {
   const data = await cryptoNodeAction("clear");
   if (!data) return;
   hideCryptoResult();
-  setMsg("crypto-msg", "已清除该节点的独立接入密码", true);
+  if (data.warning) {
+    setMsg("crypto-msg", data.warning);
+  } else if (data.pushed) {
+    setMsg("crypto-msg", "已清除，默认密码已同步给在线客户端", true);
+  } else {
+    setMsg("crypto-msg", "已清除该节点的独立接入密码", true);
+  }
   await refresh();
 }
 

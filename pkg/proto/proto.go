@@ -29,7 +29,16 @@ const (
 	TypeJoinDecision = "join_decision"
 	// TypeNet 服务端下发的组网配置（虚拟 IP、对端公钥、中继地址与访问策略）。
 	TypeNet = "net"
+	// TypePasswordUpdate 服务端修改了本节点的独立接入密码（或将其清除回默认密码），
+	// 客户端保存新密码后立即重连，避免继续用旧密码被握手拒绝。
+	TypePasswordUpdate = "password_update"
 )
+
+// PasswordUpdate 携带服务端下发的新接入密码明文（控制流本身由 TLS 1.3 保护）。
+type PasswordUpdate struct {
+	Password string `json:"password"`
+	Reason   string `json:"reason,omitempty"`
+}
 
 // JoinPending 告知客户端申请已进入服务端待批准队列。
 type JoinPending struct {

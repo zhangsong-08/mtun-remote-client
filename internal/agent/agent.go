@@ -100,6 +100,24 @@ func (a *Agent) applyNet(cfg proto.NetConfig) {
 	}
 }
 
+// applyPassword 保存服务端下发的新接入密码，并立即用新密码重连，
+// 避免管理员在服务端改密后客户端仍持旧密码被 TLS 握手拒绝。
+func (a *Agent) applyPassword(pw string) {
+	pw = strings.TrimSpace(pw)
+	if pw == "" {
+		return
+	}
+	if err := config.SaveJoinPassword(a.cfgPath, pw); err != nil {
+		a.log.Warn("保存服务端下发的新接入密码失败", "err", err)
+		return
+	}
+	a.mu.Lock()
+	a.joinSecret = secret.Seed(pw)
+	a.mu.Unlock()
+	a.log.Info("已接收服务端下发的新接入密码，正在重连")
+	a.trigger()
+}
+
 // relayEndpoint 把只带端口的中继地址补全为服务端主机:端口。
 func relayEndpoint(server, relayAddr string) string {
 	host, port, err := net.SplitHostPort(relayAddr)
@@ -203,6 +221,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		if eng := a.meshEngine(); eng != nil {
 			client.SetMesh(eng.PubKey(), eng.Ready, a.cfg.Mesh.AllowLAN, a.applyNet)
 		}
+		client.SetPasswordHandler(a.applyPassword)
 		done := make(chan error, 1)
 		go func() { done <- client.Run(runCtx) }()
 

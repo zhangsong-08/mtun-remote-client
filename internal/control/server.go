@@ -640,26 +640,66 @@ func (s *Server) HasNodePassword(nodeID string) bool {
 }
 
 // SetNodePassword 为节点指定接入密码。
-func (s *Server) SetNodePassword(nodeID, password string) (nodepass.Entry, error) {
-	return s.passwords.Set(nodeID, password)
+// 返回的 pushed 表示新密码已通过控制流推送给在线客户端，客户端会自动保存并重连；
+// 节点离线时新密码只存在于服务端，需在客户端手动更新后重新连接。
+func (s *Server) SetNodePassword(nodeID, password string) (nodepass.Entry, bool, error) {
+	entry, err := s.passwords.Set(nodeID, password)
+	if err != nil {
+		return nodepass.Entry{}, false, err
+	}
+	pushed := s.pushNodePassword(nodeID, password, "管理员已更新你的接入密码")
+	return entry, pushed, nil
 }
 
 // SetNodeRandomPassword 为节点生成随机接入密码，明文只在返回值中出现一次。
-func (s *Server) SetNodeRandomPassword(nodeID string) (string, nodepass.Entry, error) {
+func (s *Server) SetNodeRandomPassword(nodeID string) (string, nodepass.Entry, bool, error) {
 	pw, entry, err := s.passwords.SetRandom(nodeID)
-	if err == nil {
-		s.log.Info("已为节点生成随机接入密码（仅保存哈希）", "node", strings.TrimSpace(nodeID))
+	if err != nil {
+		return "", nodepass.Entry{}, false, err
 	}
-	return pw, entry, err
+	s.log.Info("已为节点生成随机接入密码（仅保存哈希）", "node", strings.TrimSpace(nodeID))
+	pushed := s.pushNodePassword(nodeID, pw, "管理员已为你重置接入密码")
+	return pw, entry, pushed, nil
 }
 
 // ClearNodePassword 删除节点的独立密码，使其回落到默认密码。
-func (s *Server) ClearNodePassword(nodeID string) error {
-	err := s.passwords.Clear(nodeID)
-	if err == nil {
-		s.log.Info("已清除节点独立接入密码", "node", strings.TrimSpace(nodeID))
+// 节点在线且允许默认密码时，会把默认密码推送给客户端，保证其能平滑回落。
+func (s *Server) ClearNodePassword(nodeID string) (bool, error) {
+	if err := s.passwords.Clear(nodeID); err != nil {
+		return false, err
 	}
-	return err
+	s.log.Info("已清除节点独立接入密码", "node", strings.TrimSpace(nodeID))
+	if !s.passwords.AllowDefault() {
+		return false, nil
+	}
+	pw := ""
+	if s.cfgPath != "" {
+		pw = config.LoadJoinPlain(s.cfgPath)
+	}
+	if pw == "" {
+		return false, nil
+	}
+	return s.pushNodePassword(nodeID, pw, "管理员已移除你的专属密码，已回落为默认接入密码"), nil
+}
+
+// pushNodePassword 在节点在线时把新密码推送到其控制流，返回是否送达。
+func (s *Server) pushNodePassword(nodeID, password, reason string) bool {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" || password == "" {
+		return false
+	}
+	s.mu.Lock()
+	cc := s.conns[nodeID]
+	s.mu.Unlock()
+	if cc == nil {
+		return false
+	}
+	if err := cc.send(proto.TypePasswordUpdate, proto.PasswordUpdate{Password: password, Reason: reason}); err != nil {
+		s.log.Warn("推送节点接入密码失败", "node", nodeID, "err", err)
+		return false
+	}
+	s.log.Info("已向在线节点下发新接入密码", "node", nodeID)
+	return true
 }
 
 // SetAllowDefaultPassword 切换「允许默认密码接入」开关。

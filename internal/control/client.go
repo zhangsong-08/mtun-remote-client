@@ -38,7 +38,14 @@ type Client struct {
 	meshReady    func() bool
 	meshAllowLAN bool
 	onNet        func(proto.NetConfig)
-	log          *slog.Logger
+	// onPassword 在服务端修改本节点接入密码时回调，客户端保存后应重连。
+	onPassword func(string)
+	log        *slog.Logger
+}
+
+// SetPasswordHandler 注册「服务端下发新接入密码」的回调。
+func (c *Client) SetPasswordHandler(fn func(string)) {
+	c.onPassword = fn
 }
 
 // SetMesh 设置组网相关信息：公钥随注册上报，ready 用于告诉服务端网卡是否可用，
@@ -193,6 +200,15 @@ func (c *Client) readStatus(dec *json.Decoder, rejected chan<- string) {
 				}
 				if c.onNet != nil {
 					c.onNet(cfg)
+				}
+			case proto.TypePasswordUpdate:
+				var u proto.PasswordUpdate
+				if err := json.Unmarshal(env.Payload, &u); err != nil {
+					c.log.Warn("bad password payload", "err", err)
+					continue
+				}
+				if c.onPassword != nil && u.Password != "" {
+					c.onPassword(u.Password)
 				}
 			}
 			continue
