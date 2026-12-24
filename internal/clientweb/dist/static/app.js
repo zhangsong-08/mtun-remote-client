@@ -350,7 +350,10 @@ function renderStatus(status) {
   $("dev-banner").classList.toggle("on", !ver || ver === "dev");
 
   const stateEl = $("conn-state");
-  if (status.connected) {
+  if (status.connected && status.join_pending) {
+    stateEl.textContent = "已连接（待授权）";
+    stateEl.className = "value small warn";
+  } else if (status.connected) {
     stateEl.textContent = "已连接";
     stateEl.className = "value small ok";
   } else if (status.join_pending) {
@@ -367,12 +370,12 @@ function renderStatus(status) {
   $("uptime").textContent = status.connected ? fmtDuration(status.connected_seconds) : "-";
 
   $("info-server").textContent = status.server || "未配置";
-  $("info-access").textContent = status.has_access ? "已保存" : status.join_pending ? "申请待批准" : "未配置";
+  $("info-access").textContent = status.has_access ? "已保存" : status.join_pending ? "无密码·待授权" : "未配置";
   $("info-rules").textContent = (status.rules || []).length;
   $("info-version").textContent = status.version || "-";
 
   const errEl = $("error");
-  const notice = status.error || (status.join_pending ? status.join_message || "已提交接入申请，等待服务端批准" : "");
+  const notice = status.error || (status.join_pending ? status.join_message || "已受限连接，等待服务端授予转发规则权限" : "");
   if (notice) {
     errEl.textContent = notice;
     errEl.hidden = false;
@@ -387,8 +390,14 @@ function renderStatus(status) {
   $("key").placeholder = status.has_access
     ? "留空表示不修改（已保存接入密码）"
     : status.join_pending
-    ? "服务端批准后自动写入，无需手动填写"
-    : "留空则向服务端申请接入，由管理员批准";
+    ? "服务端批准规则权限后自动写入，无需手动填写"
+    : "留空则尝试无密码接入，由服务端决定是否允许";
+
+  const restricted = !!status.connected && !!status.join_pending;
+  $("rule-permission").hidden = !restricted;
+  $("rule-form").querySelectorAll("input, select, button").forEach((el) => {
+    el.disabled = restricted;
+  });
 
   renderRules(status.rules || []);
   renderPeers(status.peers || [], status.server);

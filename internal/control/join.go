@@ -46,19 +46,27 @@ type JoinRequestView struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-// serveJoin 处理「无密码申请接入」通道：只接受 TypeJoinRequest，
+// serveJoin 兼容旧版客户端的「申请接入」通道：只接受 TypeJoinRequest，
 // 登记后阻塞等待审批结果或超时，握手本身不授予任何节点权限。
-func (s *Server) serveJoin(cc *clientConn, dec *json.Decoder, remote, host string) {
+// 新版客户端直接发送 register，以受限状态上线后等待授权。
+func (s *Server) serveJoin(cc *clientConn, dec *json.Decoder, remote, host string, first *proto.Envelope) {
 	if !s.passwords.AllowRequest() {
 		s.log.Warn("join request rejected: disabled", "from", remote)
-		_ = cc.send(proto.TypeError, proto.Error{Message: "服务端未开放「申请接入」，请联系管理员获取接入密码"})
+		_ = cc.send(proto.TypeError, proto.Error{Message: "服务端拒绝接入：已禁止无密码接入，请填写接入密码"})
 		return
 	}
 
 	for {
-		env, err := proto.Receive(dec)
-		if err != nil {
-			return
+		var env proto.Envelope
+		if first != nil {
+			env = *first
+			first = nil
+		} else {
+			var err error
+			env, err = proto.Receive(dec)
+			if err != nil {
+				return
+			}
 		}
 		switch env.Type {
 		case proto.TypeJoinRequest:
@@ -162,6 +170,17 @@ func (s *Server) dropJoin(id string) {
 	delete(s.joinReqs, id)
 }
 
+// dropJoinNode 清理节点已授权或已离线后的待审批记录。
+func (s *Server) dropJoinNode(nodeID string) {
+	s.joinMu.Lock()
+	defer s.joinMu.Unlock()
+	for id, t := range s.joinReqs {
+		if t.NodeID == nodeID {
+			delete(s.joinReqs, id)
+		}
+	}
+}
+
 // JoinRequests 返回当前待批准的申请列表（按申请时间升序）。
 func (s *Server) JoinRequests() []JoinRequestView {
 	s.joinMu.Lock()
@@ -199,10 +218,14 @@ func (s *Server) ApproveJoin(id string) (password, nodeID string, err error) {
 	if err != nil {
 		return "", "", err
 	}
+	// 新版客户端已经受限在线：直接下发独立密码，客户端保存并自动重连后获得规则权限。
+	s.pushNodePassword(t.NodeID, pw, "管理员已批准接入并授权创建端口转发规则")
+	// 旧版客户端仍阻塞在申请通道，通过 done 接收密码。
 	select {
-	case t.done <- proto.JoinDecision{Approved: true, Password: pw, Message: "管理员已批准接入"}:
+	case t.done <- proto.JoinDecision{Approved: true, Password: pw, Message: "管理员已批准接入并授权创建端口转发规则"}:
 	default:
 	}
+	s.dropJoin(id)
 	s.log.Info("join approved", "node", t.NodeID, "ip", t.IP)
 	return pw, t.NodeID, nil
 }
@@ -218,6 +241,10 @@ func (s *Server) RejectJoin(id, reason string) error {
 	if strings.TrimSpace(reason) == "" {
 		reason = "管理员拒绝了本次接入申请"
 	}
+	// 新版客户端受限在线时，发送错误让其退出并显示拒绝原因；旧客户端走 done。
+	if cc := s.connFor(t.NodeID); cc != nil && cc.restricted {
+		_ = cc.send(proto.TypeError, proto.Error{Message: "服务端拒绝接入：" + reason})
+	}
 	select {
 	case t.done <- proto.JoinDecision{Approved: false, Message: reason}:
 	default:
@@ -232,9 +259,26 @@ func (s *Server) AllowJoinRequest() bool {
 	return s.passwords.AllowRequest()
 }
 
-// SetAllowJoinRequest 切换「允许无密码申请接入」开关。
+// SetAllowJoinRequest 切换「允许无密码接入」开关。
+// 关闭时同时断开当前受限连接，已使用密码接入的节点不受影响。
 func (s *Server) SetAllowJoinRequest(allow bool) error {
-	return s.passwords.SetAllowRequest(allow)
+	if err := s.passwords.SetAllowRequest(allow); err != nil {
+		return err
+	}
+	if !allow {
+		s.mu.Lock()
+		targets := make([]*clientConn, 0)
+		for _, cc := range s.conns {
+			if cc.restricted {
+				targets = append(targets, cc)
+			}
+		}
+		s.mu.Unlock()
+		for _, cc := range targets {
+			_ = cc.send(proto.TypeError, proto.Error{Message: "服务端拒绝接入：管理员已禁止无密码接入，请填写接入密码"})
+		}
+	}
+	return nil
 }
 
 // joinHost 从 remote 中提取 IP，解析失败时原样返回。

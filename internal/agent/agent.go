@@ -34,7 +34,7 @@ type Status struct {
 	OverlayIP        string `json:"overlay_ip,omitempty"`
 	Path             string `json:"path,omitempty"`
 	ConnectedSeconds int64  `json:"connected_seconds"`
-	// JoinPending 表示没有接入密码、已提交申请且正在等待服务端批准。
+	// JoinPending 表示无密码客户端已受限上线，等待服务端授予转发规则权限。
 	JoinPending bool             `json:"join_pending"`
 	JoinMessage string           `json:"join_message,omitempty"`
 	Rules       []RuleStatus     `json:"rules"`
@@ -249,53 +249,11 @@ func (a *Agent) Run(ctx context.Context) error {
 			}
 			backoff = time.Second
 			continue
-		case token == "":
-			// 没有接入密码：走「申请接入」通道，由服务端管理员在面板批准。
-			a.setDown("尚未配置接入密码，正在向服务端申请接入")
-			a.setJoinState(true, "正在向服务端提交接入申请…")
-			pw, reqErr := control.RequestAccess(ctx, server, a.cfg.Node, a.version,
-				func(p proto.JoinPending) {
-					msg := p.Message
-					if msg == "" {
-						msg = "已提交接入申请，等待管理员批准"
-					}
-					a.setJoinState(true, msg)
-				}, a.log)
-			if reqErr != nil {
-				if ctx.Err() != nil {
-					return nil
-				}
-				a.setJoinState(false, "")
-				a.setDown("接入申请未通过：" + reqErr.Error())
-				a.log.Warn("接入申请失败，稍后重试", "err", reqErr)
-				select {
-				case <-ctx.Done():
-					return nil
-				case <-a.restart:
-					backoff = time.Second
-				case <-time.After(30 * time.Second):
-				}
-				continue
-			}
-			// 同时保存哈希（握手用）与明文（本机控制台可随时查看）。
-			if err := config.SaveJoinPassword(a.cfgPath, pw); err != nil {
-				a.setJoinState(false, "")
-				a.setDown("接入申请已批准，但保存密码失败：" + err.Error())
-				a.log.Warn("保存接入密码失败", "err", err)
-				select {
-				case <-ctx.Done():
-					return nil
-				case <-time.After(10 * time.Second):
-				}
-				continue
-			}
-			a.mu.Lock()
-			a.joinSecret = secret.Seed(pw)
-			a.mu.Unlock()
-			a.setJoinState(false, "")
-			a.log.Info("接入申请已获批准，正在建立连接")
-			backoff = time.Second
-			continue
+		}
+
+		if token == "" {
+			// 无密码时直接尝试受限接入：允许则上线但无规则权限，禁止则显示拒绝接入。
+			a.setDown("未配置接入密码，正在尝试无密码接入")
 		}
 
 		runCtx, cancel := context.WithCancel(ctx)
@@ -370,6 +328,8 @@ func (a *Agent) applyStatus(st proto.Status) {
 	a.lastErr = ""
 	a.self = st.Self
 	a.statuses = st.Rules
+	a.joinAsked = st.JoinPending
+	a.joinMsg = st.JoinMessage
 }
 
 // applyPeers 保存服务端推送的可见节点与共享规则，供「网络」页展示。
@@ -432,14 +392,8 @@ func (a *Agent) setDown(msg string) {
 	a.self = proto.SelfInfo{}
 	a.statuses = nil
 	a.peers = nil
-}
-
-// setJoinState 记录「申请接入」进度，供客户端面板展示。
-func (a *Agent) setJoinState(pending bool, msg string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.joinAsked = pending
-	a.joinMsg = msg
+	a.joinAsked = false
+	a.joinMsg = ""
 }
 
 func (a *Agent) waitRestart(ctx context.Context) bool {
@@ -515,6 +469,9 @@ func (a *Agent) AddRule(rule proto.PublishRule) error {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.up && a.joinAsked {
+		return errors.New("当前为无密码受限接入，请等待服务端批准后再创建转发规则")
+	}
 
 	for _, r := range a.cfg.Publish.Rules {
 		if r.Name == rule.Name {

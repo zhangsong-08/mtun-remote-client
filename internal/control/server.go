@@ -66,6 +66,8 @@ type clientConn struct {
 	mu  sync.Mutex
 	os  string
 	ip  string
+	// restricted 表示无密码受限连接：允许在线，但不能发布端口转发规则。
+	restricted bool
 }
 
 func (c *clientConn) send(kind string, payload any) error {
@@ -204,12 +206,7 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 	dec := json.NewDecoder(stream)
 	cc := &clientConn{enc: json.NewEncoder(stream)}
 
-	host := joinHost(remote)
-	if usedToken == secure.RequestSeed() {
-		// 无密码申请接入：独立处理，不进入节点注册流程。
-		s.serveJoin(cc, dec, remote, host)
-		return
-	}
+	passwordless := usedToken == secure.RequestSeed()
 
 	nodeID := ""
 	defer func() {
@@ -220,6 +217,9 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 		s.tunnels.Remove(nodeID, sess)
 		if current {
 			s.reg.MarkOffline(nodeID)
+			if cc.restricted {
+				s.dropJoinNode(nodeID)
+			}
 		}
 		s.log.Info("node disconnected", "node", nodeID, "from", remote)
 		s.broadcastPeers()
@@ -235,6 +235,15 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 			return
 		}
 		switch env.Type {
+		case proto.TypeJoinRequest:
+			// 旧版客户端仍走阻塞式申请通道；新版客户端直接 register 受限上线。
+			if !passwordless {
+				_ = cc.send(proto.TypeError, proto.Error{Message: "申请接入必须使用无密码连接"})
+				return
+			}
+			s.serveJoin(cc, dec, remote, joinHost(remote), &env)
+			return
+
 		case proto.TypeRegister:
 			var msg proto.Register
 			if err := json.Unmarshal(env.Payload, &msg); err != nil {
@@ -254,18 +263,39 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 				_ = cc.send(proto.TypeError, proto.Error{Message: "节点已被管理员临时封禁，请稍后重连"})
 				return
 			}
-			// 校验本次连接使用的密码是否属于该节点（节点独立密码或允许的默认密码）。
-			if err := s.passwords.Authorize(msg.NodeID, usedToken, s.token); err != nil {
-				s.log.Warn("reject by node password", "node", msg.NodeID, "from", remote, "err", err)
-				_ = cc.send(proto.TypeError, proto.Error{Message: err.Error()})
-				return
+			if passwordless {
+				if !s.passwords.AllowRequest() {
+					s.log.Warn("passwordless register rejected: disabled", "node", msg.NodeID, "from", remote)
+					_ = cc.send(proto.TypeError, proto.Error{Message: "服务端拒绝接入：已禁止无密码接入，请填写接入密码"})
+					return
+				}
+				// 不允许无密码连接抢占已经用密码在线的同名节点。
+				if current := s.connFor(msg.NodeID); current != nil && !current.restricted {
+					_ = cc.send(proto.TypeError, proto.Error{Message: "服务端拒绝接入：该节点已使用密码在线，请填写接入密码"})
+					return
+				}
+			} else {
+				// 校验本次连接使用的密码是否属于该节点（节点独立密码或允许的默认密码）。
+				if err := s.passwords.Authorize(msg.NodeID, usedToken, s.token); err != nil {
+					s.log.Warn("reject by node password", "node", msg.NodeID, "from", remote, "err", err)
+					_ = cc.send(proto.TypeError, proto.Error{Message: err.Error()})
+					return
+				}
+				s.dropJoinNode(msg.NodeID)
 			}
 			if err := s.access.Check(msg.NodeID, msg.OS, host, time.Now()); err != nil {
 				s.log.Warn("reject by access policy", "node", msg.NodeID, "from", remote, "err", err)
 				_ = cc.send(proto.TypeError, proto.Error{Message: err.Error()})
 				return
 			}
+			if passwordless {
+				if _, err := s.addJoinTicket(msg, host); err != nil {
+					_ = cc.send(proto.TypeError, proto.Error{Message: "服务端拒绝接入：" + err.Error()})
+					return
+				}
+			}
 			nodeID = msg.NodeID
+			cc.restricted = passwordless
 			cc.os = msg.OS
 			cc.ip = host
 			path := msg.Path
@@ -273,12 +303,20 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 				path = "relay"
 			}
 			rules := msg.Publish
-			ops := s.pending.Take(msg.NodeID)
-			if len(ops) > 0 {
-				var applyErrs []error
-				rules, applyErrs = pending.Apply(rules, ops)
-				for _, e := range applyErrs {
-					s.log.Warn("应用待同步规则失败", "node", msg.NodeID, "err", e)
+			opsCount := 0
+			if passwordless {
+				// 受限接入只允许在线，不信任客户端上报的任何转发规则；
+				// 待同步管理操作也保留到管理员批准、客户端用密码重连之后。
+				rules = []proto.PublishRule{}
+			} else {
+				ops := s.pending.Take(msg.NodeID)
+				opsCount = len(ops)
+				if len(ops) > 0 {
+					var applyErrs []error
+					rules, applyErrs = pending.Apply(rules, ops)
+					for _, e := range applyErrs {
+						s.log.Warn("应用待同步规则失败", "node", msg.NodeID, "err", e)
+					}
 				}
 			}
 			s.reg.Upsert(state.Update{
@@ -326,7 +364,7 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 			// 若服务端为留空端口分配了实际端口，或有待同步规则已应用，需把含实际端口的
 			// 完整规则列表回补客户端落盘，保证重启后端口不变。
 			allocated := s.tunnels.RuleSpecs(msg.NodeID)
-			if tunnel.HasAutoPort(rules) || len(ops) > 0 {
+			if !passwordless && (tunnel.HasAutoPort(rules) || opsCount > 0) {
 				if err := cc.send(proto.TypeRulesSync, proto.RulesSync{Rules: allocated}); err != nil {
 					return
 				}
@@ -393,6 +431,10 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 
 func (s *Server) sendStatus(cc *clientConn, nodeID string, rules []proto.RuleStatus) error {
 	st := proto.Status{Self: s.selfInfo(nodeID), Rules: rules}
+	if cc.restricted {
+		st.JoinPending = true
+		st.JoinMessage = "已连接服务端（受限）：暂无创建端口转发规则权限，请等待管理员批准"
+	}
 	if st.Rules == nil {
 		st.Rules = []proto.RuleStatus{}
 	}

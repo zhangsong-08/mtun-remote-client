@@ -53,12 +53,8 @@ func TestJoinQueueApprove(t *testing.T) {
 	if _, ok := s.NodePassword("n1"); !ok {
 		t.Fatal("批准后应为节点保存独立密码")
 	}
-	if len(s.JoinRequests()) != 1 {
-		t.Fatal("申请应在客户端收到结果后由处理协程移除")
-	}
-	s.dropJoin(ticket.ID)
 	if len(s.JoinRequests()) != 0 {
-		t.Fatal("dropJoin 后应清空")
+		t.Fatal("批准后应立即移出待授权列表")
 	}
 
 	if _, _, err := s.ApproveJoin("missing"); err == nil {

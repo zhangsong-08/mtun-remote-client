@@ -648,7 +648,7 @@ async function joinAction(action, req) {
     const data = await postJSON("/api/join/requests", { pin, action, id: req.id, reason });
     if (action === "approve") {
       showJoinResult("已批准「" + req.node_id + "」，该密码已自动下发给客户端，可留档保存", data.password);
-      setMsg("join-msg", "已批准，客户端会自动用新密码接入", true);
+      setMsg("join-msg", "已批准规则权限，客户端会自动保存新密码并重连", true);
     } else {
       setMsg("join-msg", "已拒绝该申请", true);
     }
@@ -668,7 +668,7 @@ async function toggleJoinRequest(event) {
   }
   try {
     await postJSON("/api/join/requests", { pin, action: "allow", allow });
-    setMsg("join-msg", allow ? "已允许无密码申请接入" : "已关闭申请接入，新客户端必须使用密码", true);
+    setMsg("join-msg", allow ? "已允许无密码受限接入，创建转发规则仍需逐个批准" : "已禁止无密码接入，受限客户端将被拒绝", true);
   } catch (err) {
     event.target.checked = !allow;
     setMsg("join-msg", err.message);

@@ -30,7 +30,7 @@ func TestJoinRequestAllowToggle(t *testing.T) {
 
 	allow, body := get()
 	if !allow {
-		t.Fatal("默认应允许无密码申请接入")
+		t.Fatal("默认应允许无密码受限接入")
 	}
 	if _, ok := body["requests"].([]any); !ok {
 		t.Fatalf("应返回申请数组: %v", body)

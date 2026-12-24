@@ -339,14 +339,14 @@
 
         <div class="panel">
           <div class="panel-head">
-            <h2>接入申请</h2>
+            <h2>无密码接入授权</h2>
             <span class="muted" id="join-count">读取中...</span>
           </div>
           <div class="update-row">
-            <span class="muted">开启后，没有接入密码的客户端可提交申请；批准时自动生成该节点的独立密码，并直接下发给客户端</span>
+            <span class="muted">开启后，无密码客户端可受限上线，但不能创建端口转发规则；同意后下发独立密码并开放规则权限。关闭时直接拒绝接入</span>
             <span class="spacer"></span>
             <label class="inline">
-              <input type="checkbox" id="allow-join-request"> 允许无密码申请接入
+              <input type="checkbox" id="allow-join-request"> 允许无密码接入
             </label>
           </div>
           <div class="toolbar">

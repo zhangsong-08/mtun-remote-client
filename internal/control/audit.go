@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"time"
 
+	"mtun/internal/secure"
 	"mtun/pkg/proto"
 )
 
@@ -45,6 +46,10 @@ func (s *Server) NodePasswordPlain(nodeID string) (string, bool) {
 // 返回是否命中复用、密码所属节点，以及为同步配置需要下发的规则。
 // 仅对「节点独立密码」告警：默认密码本身就是多设备共用，不视为异常。
 func (s *Server) noteSeedUse(seed, nodeID string, incoming []proto.PublishRule) (bool, string, []proto.PublishRule) {
+	if seed == "" || seed == secure.RequestSeed() {
+		// 公开的无密码申请口令不是节点凭证，不参与密码复用审计或规则同步。
+		return false, "", nil
+	}
 	owner := s.passwords.OwnerOfSeed(seed)
 	if owner == "" || owner == nodeID {
 		// 默认密码，或密码所有者本人，正常接入。

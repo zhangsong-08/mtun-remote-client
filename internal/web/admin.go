@@ -512,8 +512,8 @@ func passwordSyncWarning(pushed bool) string {
 	return "节点当前离线，新密码已保存到服务端但无法自动同步；客户端下次连接前需手动更新密码"
 }
 
-// handleJoinRequests 管理「无密码申请接入」：
-// GET 返回开关与待批准列表；POST 执行批准/拒绝或切换开关（需 PIN）。
+// handleJoinRequests 管理「无密码接入授权」：
+// GET 返回开关与待授权列表；POST 批准规则权限/拒绝或切换开关（需 PIN）。
 func (s *Server) handleJoinRequests(w http.ResponseWriter, r *http.Request) {
 	if s.ctl == nil {
 		webx.WriteError(w, http.StatusInternalServerError, errors.New("控制面未初始化"))
@@ -567,7 +567,7 @@ func (s *Server) handleJoinRequests(w http.ResponseWriter, r *http.Request) {
 			"ok":       true,
 			"node":     node,
 			"password": pw,
-			"message":  "已批准，密码已下发给该客户端，双方均可随时查看",
+			"message":  "已批准规则权限，独立密码已下发给该客户端，双方均可随时查看",
 		})
 	case "reject":
 		if id == "" {

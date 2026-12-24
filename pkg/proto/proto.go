@@ -171,6 +171,9 @@ type SelfInfo struct {
 type Status struct {
 	Self  SelfInfo     `json:"self"`
 	Rules []RuleStatus `json:"rules"`
+	// JoinPending 表示无密码客户端已受限上线，等待管理员授予转发规则权限。
+	JoinPending bool   `json:"join_pending,omitempty"`
+	JoinMessage string `json:"join_message,omitempty"`
 }
 
 // PeerRule 是共享给其他客户端的规则视图，不包含内网目标。

@@ -146,14 +146,14 @@ func (s *Store) SetAllowDefault(allow bool) error {
 	return nil
 }
 
-// AllowRequest 返回是否允许无密码客户端提交接入申请。
+// AllowRequest 返回是否允许无密码客户端以受限状态接入。
 func (s *Store) AllowRequest() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.allowRequest
 }
 
-// SetAllowRequest 切换「允许无密码申请接入」开关。
+// SetAllowRequest 切换「允许无密码受限接入」开关。
 func (s *Store) SetAllowRequest(allow bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
