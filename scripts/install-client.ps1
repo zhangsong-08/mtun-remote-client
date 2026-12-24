@@ -113,9 +113,9 @@ function Show-Options {
     Write-Host "安装选项" -ForegroundColor White
     Write-Host "  安装目录:     $InstallDir"
     $serverText = $Server
-    if (-not $serverText) { $serverText = "（必填，未提供）" }
+    if (-not $serverText) { $serverText = "（未填写，安装后在面板「服务端」页添加）" }
     Write-Host "  服务端地址:   $serverText"
-    $keyText = "（必填，未提供）"
+    $keyText = "（未填写，安装后在面板「服务端」页添加）"
     if ($Key) { $keyText = "已提供（$($Key.Length) 位，不回显）" }
     Write-Host "  接入密码:     $keyText"
     $nodeText = $Node
@@ -140,15 +140,16 @@ function Show-Options {
 function Show-Usage {
     Write-Host ""
     Write-Host "用法" -ForegroundColor White
-    Write-Host "  powershell -NoProfile -ExecutionPolicy Bypass -File .\install-client.ps1 -Server 服务端地址 -Key 接入密码 [选项]"
+    Write-Host "  powershell -NoProfile -ExecutionPolicy Bypass -File .\install-client.ps1 [-Server 服务端地址] [-Key 接入密码] [选项]"
     Write-Host ""
-    Write-Host "必填" -ForegroundColor White
+    Write-Host "接入配置（可全部省略）" -ForegroundColor White
     Write-Host "  -Server HOST:PORT        服务端控制面地址，如 203.0.113.10:10000"
     Write-Host "  -Key PASSWORD            接入密码（服务端管理员提供，或「加密」页为节点单独生成的密码）"
     Write-Host "                           也可用环境变量 MTUN_JOIN_TOKEN"
+    Write-Host "  两者都可以留空：先装好本机控制台，再用面板里的「服务端」页填写地址与密码。"
     Write-Host ""
     Write-Host "  不加 -Yes 时进入交互式配置：逐项询问安装选项，直接回车即使用方括号内的默认值。"
-    Write-Host "  -Server / -Key 也可以在交互提问时再填写；非交互终端必须用参数提供。"
+    Write-Host "  -Server / -Key 也可以在交互提问时再填写。"
     Write-Host ""
     Write-Host "安装选项（其余均可省略，使用默认值）" -ForegroundColor White
     Write-Host "  -Node NAME               节点名称            默认: 主机名"
@@ -372,8 +373,8 @@ function Read-InteractiveOptions {
     Write-Host ""
     Write-Host "请填写安装选项（直接按回车使用方括号内的默认值）" -ForegroundColor White
     $script:InstallDir    = Read-TextOption "安装目录" $script:InstallDir
-    $script:Server        = Read-TextOption "服务端地址（如 1.2.3.4:10000）" $script:Server
-    $script:Key           = Read-SecretOption "接入密码（必填）" $script:Key "必填"
+    $script:Server        = Read-TextOption "服务端地址（如 1.2.3.4:10000，可留空）" $script:Server
+    $script:Key           = Read-SecretOption "接入密码（可留空）" $script:Key "可留空"
     $script:Node          = Read-TextOption "节点名称（留空=主机名）" $script:Node
     $script:Panel         = Read-TextOption "面板监听地址" $script:Panel
     $script:AdminPassword = Read-SecretOption "面板登录密码（留空自动生成）" $script:AdminPassword "自动生成"
@@ -464,21 +465,17 @@ try {
         $existingServer = Get-YamlScalar -Text ([System.IO.File]::ReadAllText($cfg)) -Name "server"
     }
     if (-not (Test-Path $cfg) -and -not $Server) {
-        Write-Fail "首次安装必须提供 -Server"
-        Write-Detail "例如: -Server 1.2.3.4:10000"
-        throw "缺少 -Server"
+        Write-Info "未提供 -Server：先安装本机控制台，装好后在面板「服务端」页填写"
     }
     if (-not (Test-Path $join) -and -not $Key) {
-        Write-Fail "首次安装必须提供 -Key（或设置环境变量 MTUN_JOIN_TOKEN）"
-        Write-Detail "接入密码由服务端管理员提供；多节点场景建议在服务端「加密」页为每个节点单独生成"
-        throw "缺少 -Key"
+        Write-Info "未提供 -Key：接入密码随后在面板「服务端」页与地址一起填写"
     }
     if (-not $Server -and $Key -and -not $existingServer) {
-        Write-Fail "已有配置中没有 server，更新接入密码时请同时提供 -Server"
-        throw "缺少 -Server"
+        Write-Info "未提供 -Server：接入密码将暂存，面板填写服务端地址后即可连接"
     }
     $targetServer = if ($Server) { $Server } else { $existingServer }
-    Write-Ok "服务端: $targetServer"
+    if ($targetServer) { Write-Ok "服务端: $targetServer" }
+    else { Write-Ok "服务端: 未配置（安装后在面板添加）" }
     Write-Ok "节点名称: $(if ($Node) { $Node } else { $env:COMPUTERNAME })"
 
     $archText = "$env:PROCESSOR_ARCHITECTURE $env:PROCESSOR_ARCHITEW6432 $((Get-CimInstance Win32_OperatingSystem).OSArchitecture)"
@@ -600,14 +597,19 @@ acl: []
     }
     Write-Utf8NoBom -Path $cfg -Value $yaml
 
-    if ($Server -or $Key) {
+    if ($targetServer -and ($Server -or $Key)) {
         $connectArgs = @("connect", "-server", $targetServer)
         if ($Key) { $connectArgs += @("-key", $Key) }
         $connectArgs += @("-c", $cfg)
         & $exe @connectArgs
         if ($LASTEXITCODE -ne 0) { throw "写入客户端服务端地址或接入密码失败" }
+        Write-Ok "服务端地址与接入密码已写入（密码只保存哈希）"
+    } elseif ($Key) {
+        # 只有密码没有地址：接入密码需与地址一起握手，这里不单独落盘。
+        Write-Info "尚未提供服务端地址：面板里填写地址时会一并保存接入密码"
+    } else {
+        Write-Info "服务端地址与接入密码留空：打开面板后在「服务端」页填写"
     }
-    Write-Ok "服务端地址与接入密码已写入（密码只保存哈希）"
 
     & $exe check -c $cfg -role client | Out-Null
     if ($LASTEXITCODE -ne 0) {
@@ -672,7 +674,8 @@ acl: []
     Write-Host "================================================================" -ForegroundColor Cyan
     Write-Host "  安装目录:     $InstallDir"
     Write-Host "  配置文件:     $cfg"
-    Write-Host "  服务端:       $finalServer"
+    if ($finalServer) { Write-Host "  服务端:       $finalServer" }
+    else { Write-Host "  服务端:       （未配置，打开面板后添加）" }
     Write-Host "  节点名称:     $(if ($Node) { $Node } else { $env:COMPUTERNAME })"
     Write-Host "  面板地址:     http://$finalPanel"
     Write-Host "  日志目录:     $logDir"
@@ -680,6 +683,10 @@ acl: []
     else { Write-Host "  面板密码:     （沿用原有密码）" }
     Write-Host "  接入密码:     已保存为哈希，无法回显"
     Write-Host "----------------------------------------------------------------" -ForegroundColor Cyan
+    if (-not $finalServer) {
+        Write-Host "  下一步:       打开 http://$finalPanel ，在「服务端」页填写服务端地址与接入密码" -ForegroundColor Yellow
+        Write-Host "----------------------------------------------------------------" -ForegroundColor Cyan
+    }
     Write-Host "  在线更新:     & `"$exe`" update -c `"$cfg`""
     Write-Host "  自启动状态:   & `"$exe`" __autostart status -role client -c `"$cfg`""
     Write-Host "  卸载:         powershell -File install-client.ps1 -Uninstall"

@@ -76,8 +76,8 @@ print_banner() {
 print_options() {
     printf '\n%s安装选项%s\n' "$C_B" "$C_R"
     printf '  安装目录:     %s\n' "$INSTALL_DIR"
-    printf '  服务端地址:   %s\n' "${SERVER_ADDR:-（必填，未提供）}"
-    printf '  接入密码:     %s\n' "$([ -n "$JOIN_KEY" ] && echo '已提供（不回显）' || echo '（必填，未提供）')"
+    printf '  服务端地址:   %s\n' "${SERVER_ADDR:-（未填写，安装后在面板「服务端」页添加）}"
+    printf '  接入密码:     %s\n' "$([ -n "$JOIN_KEY" ] && echo '已提供（不回显）' || echo '（未填写，安装后在面板「服务端」页添加）')"
     printf '  节点名称:     %s\n' "${NODE_NAME:-（默认使用主机名 $(hostname 2>/dev/null || echo unknown)）}"
     printf '  面板地址:     %s\n' "$PANEL_ADDR"
     printf '  安装版本:     %s\n' "${VERSION:-自动获取最新 release}"
@@ -95,12 +95,13 @@ ${C_B}用法${C_R}
   sudo bash install-client.sh [选项]
 
   不指定 -y 时进入交互式配置：逐项询问安装选项，直接回车即使用方括号内的默认值。
-  -s / -k 也可以在交互提问时再填写；管道/非终端环境不会询问，必须用参数提供。
+  -s / -k 也可以在交互提问时再填写。
 
-${C_B}必填${C_R}
+${C_B}接入配置（可全部省略）${C_R}
   -s, --server HOST:PORT   服务端控制面地址，如 203.0.113.10:10000
   -k, --key PASSWORD       接入密码（服务端管理员提供，或用「加密」页为节点单独生成的密码）
                            也可用环境变量 MTUN_JOIN_TOKEN
+  两者都可以留空：先装好本机控制台，再用面板里的「服务端」页填写地址与密码。
 
 ${C_B}安装选项${C_R}（其余均可省略，使用默认值）
   -n, --node NAME          节点名称          默认: 主机名
@@ -392,14 +393,10 @@ warn "已禁用 Ctrl+C：安装过程不会因误按而中断（确需中止请�
 # ---------- 参数预检（-u 卸载不需要地址与密码）----------
 if [ "$UNINSTALL" != true ]; then
     if [ -z "$SERVER_ADDR" ]; then
-        fail "缺少服务端地址"
-        detail "用法: sudo bash install-client.sh -s 203.0.113.10:10000 -k '接入密码'"
-        exit 1
+        warn "未提供服务端地址：先安装本机控制台，装好后在面板「服务端」页填写"
     fi
     if [ -z "$JOIN_KEY" ]; then
-        fail "缺少接入密码"
-        detail "接入密码由服务端管理员提供；多节点场景建议在服务端「加密」页为每个节点单独生成"
-        exit 1
+        warn "未提供接入密码：随后在面板「服务端」页与地址一起填写"
     fi
 fi
 
@@ -543,13 +540,17 @@ EOF
 fi
 
 # 通过 mtun connect 写入服务端地址与接入密码（内部保存哈希，不落明文）
-if ! OUT="$("$BIN" connect -c "$CFG" -server "$SERVER_ADDR" -key "$JOIN_KEY" 2>&1)"; then
-    fail "写入服务端地址或接入密码失败"
-    printf '%s\n' "$OUT" | sed 's/^/        /'
-    exit 1
+if [ -n "$SERVER_ADDR" ]; then
+    if ! OUT="$("$BIN" connect -c "$CFG" -server "$SERVER_ADDR" -key "$JOIN_KEY" 2>&1)"; then
+        fail "写入服务端地址或接入密码失败"
+        printf '%s\n' "$OUT" | sed 's/^/        /'
+        exit 1
+    fi
+    ok "服务端地址已写入"
+    ok "接入密码已保存为哈希: $CFG.join"
+else
+    detail "服务端地址与接入密码留空：打开面板后在「服务端」页填写"
 fi
-ok "服务端地址已写入"
-ok "接入密码已保存为哈希: $CFG.join"
 
 apply_scalar() {
     local key="$1" value="$2"
@@ -673,7 +674,11 @@ printf '  %s安装完成%s\n' "$C_B" "$C_G"
 printf '%s================================================================%s\n' "$C_C" "$C_R"
 printf '  安装目录:     %s\n' "$INSTALL_DIR"
 printf '  配置文件:     %s\n' "$CFG"
-printf '  服务端:       %s\n' "$SERVER_ADDR"
+if [ -n "$SERVER_ADDR" ]; then
+    printf '  服务端:       %s\n' "$SERVER_ADDR"
+else
+    printf '  服务端:       （未配置，打开面板后添加）\n'
+fi
 printf '  节点名称:     %s\n' "${NODE_NAME:-$(hostname 2>/dev/null || echo 未指定)}"
 printf '  面板地址:     http://%s\n' "$PANEL_ADDR"
 printf '  面板密码:     %s\n' "${ADMIN_DISPLAY:-（沿用原有密码）}"

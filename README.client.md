@@ -24,8 +24,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-client.ps1
 ```
 
 逐项询问：服务端地址、接入密码、节点名称、安装目录、面板地址、面板密码、版本、下载源，**回车即用默认值**。
+服务端地址与接入密码可以留空：先把本机控制台装好，再打开 `http://127.0.0.1:10005`
+在「服务端」页填写地址与接入密码，无需重新安装。
 
 ```powershell
+# 完全留空：只装控制台，稍后在网页里添加服务端
+powershell -File .\install-client.ps1
+
 # 不填密码：安装后自动向服务端申请接入
 powershell -File .\install-client.ps1 -Server 1.2.3.4:10000
 
