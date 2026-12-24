@@ -62,6 +62,18 @@ function fmtDuration(seconds) {
   return `${Math.floor(s / 86400)} 天`;
 }
 
+function fmtBytes(n) {
+  const v = Math.max(0, Number(n) || 0);
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  let num = v;
+  while (num >= 1024 && i < units.length - 1) {
+    num /= 1024;
+    i++;
+  }
+  return `${num >= 100 || i === 0 ? num.toFixed(0) : num.toFixed(1)} ${units[i]}`;
+}
+
 function cell(text, mono) {
   const td = document.createElement("td");
   td.textContent = text;
@@ -332,7 +344,8 @@ function renderPeers(peers, server) {
 
 function renderStatus(status) {
   state.status = status;
-  $("side-version").textContent = status.version ? `v${status.version}` : "mtun";
+  const ver = status.version || "";
+  $("side-version").textContent = ver ? (ver.startsWith("v") ? ver : `v${ver}`) : "mtun";
 
   const stateEl = $("conn-state");
   if (status.connected) {
@@ -427,6 +440,8 @@ async function refresh() {
   try {
     renderStatus(await getJSON("/api/status"));
   } catch (err) {
+    // 会话过期时 getJSON 已跳转登录页，这里不再改写状态文案，避免误显示为连接异常。
+    if (err && err.message === "unauthorized") return;
     $("conn-state").textContent = "控制台连接中断";
     $("conn-state").className = "value small bad";
   }

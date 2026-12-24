@@ -843,7 +843,9 @@ function renderSystem(sys) {
 
 function renderStatus(s) {
   $("uptime").textContent = `已运行 ${fmtDuration(s.uptime_seconds)}`;
-  $("side-version").textContent = s.version ? `v${s.version}` : "mtun";
+  $("side-version").textContent = s.version
+    ? (s.version.startsWith("v") ? s.version : `v${s.version}`)
+    : "mtun";
   $("ov-nodes").textContent = s.nodes;
   $("ov-rules").textContent = s.publish_rules;
   $("ov-version").textContent = s.version || "-";
