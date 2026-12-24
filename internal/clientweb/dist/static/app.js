@@ -346,6 +346,8 @@ function renderStatus(status) {
   state.status = status;
   const ver = status.version || "";
   $("side-version").textContent = ver ? (ver.startsWith("v") ? ver : `v${ver}`) : "mtun";
+  // 仅在未注入版本号的开发构建中显示顶部滚动提示，发布构建自动隐藏。
+  $("dev-banner").classList.toggle("on", !ver || ver === "dev");
 
   const stateEl = $("conn-state");
   if (status.connected) {
@@ -392,17 +394,25 @@ function renderStatus(status) {
   renderPeers(status.peers || [], status.server);
 }
 
-// renderMeshStatus 渲染组网状态与局域网访问开关（未启用组网时禁用开关）。
+// renderMeshStatus 渲染组网状态、组网开关与局域网访问开关。
 function renderMeshStatus(status) {
   const stateEl = $("mesh-state");
   const infoEl = $("mesh-info");
   const toggle = $("mesh-allow-lan");
+  const enableToggle = $("mesh-enabled");
   const mesh = status.mesh;
+  enableToggle.checked = !!status.mesh_enabled;
+  toggle.checked = !!status.mesh_allow_lan;
   if (!mesh) {
-    stateEl.textContent = "未启用（在配置中设置 mesh.enabled: true）";
+    stateEl.textContent = "未启用（可在本页开启）";
     infoEl.textContent = "启用后本机将创建虚拟网卡，通过服务端 UDP 中继与其他节点互相访问。";
-    toggle.checked = !!status.mesh_allow_lan;
     toggle.disabled = true;
+    return;
+  }
+  toggle.disabled = false;
+  if (mesh.enabled === false) {
+    stateEl.textContent = "服务端已关闭组网";
+    infoEl.textContent = "服务端关闭了组网，本机虚拟网卡已释放；端口转发不受影响。";
     return;
   }
   if (mesh.ready) {
@@ -420,8 +430,19 @@ function renderMeshStatus(status) {
   if (mesh.error) lines.push(`原因：${mesh.error}`);
   infoEl.textContent = lines.join("\n");
   infoEl.style.whiteSpace = "pre-line";
-  toggle.checked = !!status.mesh_allow_lan;
-  toggle.disabled = false;
+}
+
+// saveMeshEnabled 本机开关组网：启用后创建虚拟网卡，关闭后释放网卡并重连同步服务端。
+async function saveMeshEnabled(enable) {
+  setMsg("mesh-msg", "");
+  try {
+    await postJSON("/api/mesh/enable", { enabled: enable });
+    setMsg("mesh-msg", enable ? "已启用组网，正在创建虚拟网卡" : "已关闭组网，虚拟网卡已释放", true);
+    await refresh();
+  } catch (err) {
+    setMsg("mesh-msg", err.message);
+    await refresh();
+  }
 }
 
 async function saveMeshAllowLAN(allow) {
@@ -722,6 +743,7 @@ $("rule-select-all").addEventListener("change", (event) => {
 });
 $("batch-delete").addEventListener("click", batchDeleteRules);
 $("mesh-allow-lan").addEventListener("change", (event) => saveMeshAllowLAN(event.target.checked));
+$("mesh-enabled").addEventListener("change", (event) => saveMeshEnabled(event.target.checked));
 $("btn-check").addEventListener("click", loadUpdate);
 $("btn-update").addEventListener("click", applyUpdate);
 $("btn-autostart").addEventListener("click", toggleAutostart);

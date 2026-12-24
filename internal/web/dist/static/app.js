@@ -846,6 +846,8 @@ function renderStatus(s) {
   $("side-version").textContent = s.version
     ? (s.version.startsWith("v") ? s.version : `v${s.version}`)
     : "mtun";
+  // 仅在未注入版本号的开发构建中显示顶部滚动提示，发布构建自动隐藏。
+  $("dev-banner").classList.toggle("on", !s.version || s.version === "dev");
   $("ov-nodes").textContent = s.nodes;
   $("ov-rules").textContent = s.publish_rules;
   $("ov-version").textContent = s.version || "-";
@@ -1665,12 +1667,16 @@ async function loadMesh() {
 function renderMesh() {
   const data = state.mesh || { nodes: [] };
   const nodes = data.nodes || [];
+  const enabledToggle = $("mesh-enabled");
+  if (enabledToggle) enabledToggle.checked = !!data.enabled;
   const cards = $("mesh-cards");
   cards.replaceChildren();
   cards.appendChild(meshCard("组网状态", data.enabled ? "已启用" : "未启用", data.enabled ? "ok" : "bad"));
   cards.appendChild(meshCard("虚拟网段", data.cidr || "-", "small"));
   cards.appendChild(meshCard("UDP 中继", data.relay || "-", "small"));
-  cards.appendChild(meshCard("网卡就绪", `${nodes.filter((n) => n.ready).length} / ${nodes.length}`));
+  // 分母用在线节点数，避免离线节点一直把“就绪率”拉低。
+  const onlineNodes = nodes.filter((n) => n.online);
+  cards.appendChild(meshCard("网卡就绪", `${nodes.filter((n) => n.ready).length} / ${onlineNodes.length}`));
 
   const tbody = $("mesh-rows");
   tbody.replaceChildren();
@@ -1684,7 +1690,9 @@ function renderMesh() {
     tr.appendChild(cell(n.id));
     tr.appendChild(cell(n.overlay_ip || "-", true));
     const readyTd = document.createElement("td");
-    readyTd.appendChild(badge(n.ready ? "已就绪" : n.online ? "未就绪" : "离线", n.ready ? "ok" : n.online ? "warn" : "offline"));
+    const readyBadge = badge(n.ready ? "已就绪" : n.online ? "未就绪" : "离线", n.ready ? "ok" : n.online ? "warn" : "offline");
+    if (!n.ready && n.online) readyBadge.title = "该客户端缺少虚拟网卡权限或驱动，见页面顶部说明";
+    readyTd.appendChild(readyBadge);
     tr.appendChild(readyTd);
     tr.appendChild(cell(policy.allow_lan ? "允许（仅声明）" : "不允许"));
     tr.appendChild(cell((policy.allow_nodes || []).join(", ") || "不限"));
@@ -1700,6 +1708,22 @@ function renderMesh() {
     tr.appendChild(opTd);
     tbody.appendChild(tr);
   }
+}
+
+// saveMeshEnabled 在面板上开关组网：服务端落盘后立即下发给所有在线客户端。
+async function saveMeshEnabled(enabled) {
+  setMsg("mesh-switch-msg", "正在下发…", true);
+  try {
+    await postJSON("/api/mesh", { enabled });
+    setMsg(
+      "mesh-switch-msg",
+      enabled ? "已启用组网，客户端将陆续创建虚拟网卡" : "已关闭组网，客户端将释放虚拟网卡",
+      true
+    );
+  } catch (err) {
+    setMsg("mesh-switch-msg", err.message);
+  }
+  await loadMesh();
 }
 
 async function editMeshPolicy(nodeId) {
@@ -1937,6 +1961,7 @@ $("crypto-search").addEventListener("input", (e) => {
 });
 $("allow-default-password").addEventListener("change", toggleDefaultPassword);
 $("allow-join-request").addEventListener("change", toggleJoinRequest);
+$("mesh-enabled").addEventListener("change", (event) => saveMeshEnabled(event.target.checked));
 $("join-refresh").addEventListener("click", loadJoinRequests);
 $("alert-clear-all").addEventListener("click", clearAllPasswordAlerts);
 $("join-copy").addEventListener("click", copyJoinResult);

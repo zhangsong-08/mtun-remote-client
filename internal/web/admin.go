@@ -493,11 +493,11 @@ func (s *Server) handleNodePassword(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		webx.WriteJSON(w, map[string]any{
-			"ok":         true,
-			"node":       node,
-			"set":        false,
-			"pushed":     pushed,
-			"warning":    passwordSyncWarning(pushed),
+			"ok":      true,
+			"node":    node,
+			"set":     false,
+			"pushed":  pushed,
+			"warning": passwordSyncWarning(pushed),
 		})
 	default:
 		webx.WriteError(w, http.StatusBadRequest, errors.New("action 只能是 show/random/set/clear"))

@@ -33,6 +33,20 @@ func (s *Server) MeshEnabled() bool {
 	return s.mesh.Enabled
 }
 
+// SetMeshEnabled 运行时开关组网，并把新的开关状态立即下发给所有在线节点。
+// 关闭后客户端会释放虚拟网卡；端口转发与面板功能不受影响。
+func (s *Server) SetMeshEnabled(enabled bool) {
+	s.meshMu.Lock()
+	changed := s.mesh.Enabled != enabled
+	s.mesh.Enabled = enabled
+	s.meshMu.Unlock()
+	if !changed {
+		return
+	}
+	s.log.Info("组网开关已切换", "enabled", enabled)
+	s.broadcastNet()
+}
+
 func (s *Server) meshOptions() MeshOptions {
 	s.meshMu.RLock()
 	defer s.meshMu.RUnlock()

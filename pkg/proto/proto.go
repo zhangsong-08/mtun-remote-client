@@ -96,6 +96,9 @@ type Register struct {
 type Heartbeat struct {
 	NodeID string `json:"node_id"`
 	Path   string `json:"path,omitempty"`
+	// MeshReady 携带虚拟网卡就绪状态，nil 表示本次不上报（旧版客户端）。
+	// 虚拟网卡通常在建连后 1-2 秒才创建成功，因此需要靠心跳把就绪状态补报给服务端。
+	MeshReady *bool `json:"mesh_ready,omitempty"`
 }
 
 type PublishRule struct {

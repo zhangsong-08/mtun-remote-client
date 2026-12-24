@@ -26,6 +26,7 @@
     </aside>
 
     <main class="main">
+      <div class="dev-banner" id="dev-banner"><span>目前处于开发环境 · 未发布版本，仅供开发与调试使用</span></div>
       <section class="page" id="page-overview">
         <div class="page-head">
           <h1>概览</h1>
@@ -188,6 +189,11 @@
             <span class="muted" id="mesh-state">未启用</span>
           </div>
           <div class="kv muted" id="mesh-info" style="padding: 0 16px 12px; font-size: 12px; line-height: 1.8;"></div>
+          <label class="switch-row" style="display: flex; align-items: center; gap: 8px; padding: 0 16px 12px;">
+            <input type="checkbox" id="mesh-enabled">
+            <span>启用异地组网（本机创建虚拟网卡）</span>
+            <span class="muted">关闭后释放虚拟网卡，端口转发不受影响</span>
+          </label>
           <label class="switch-row" style="display: flex; align-items: center; gap: 8px; padding: 0 16px 12px;">
             <input type="checkbox" id="mesh-allow-lan">
             <span>允许其他节点访问我的局域网设备</span>

@@ -86,6 +86,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("/api/rules/delete", s.handleDeleteRule)
 	mux.HandleFunc("/api/rules/batch", s.handleRuleBatch)
 	mux.HandleFunc("/api/mesh/lan", s.handleMeshLAN)
+	mux.HandleFunc("/api/mesh/enable", s.handleMeshEnable)
 	mux.HandleFunc("/api/rules/visibility", s.handleRuleVisibility)
 	mux.HandleFunc("/api/autostart", s.handleAutostart)
 	mux.HandleFunc("/api/update", s.handleUpdate)
@@ -378,6 +379,30 @@ func (s *Server) handleMeshLAN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	webx.WriteJSON(w, map[string]any{"ok": true, "allow_lan": req.AllowLAN})
+}
+
+// handleMeshEnable 运行时开关本机组网：启用后创建虚拟网卡，关闭后释放网卡。
+// 端口转发不受影响；改动会落盘到配置文件的 mesh.enabled 并重连服务端。
+func (s *Server) handleMeshEnable(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.Enabled == nil {
+		webx.WriteError(w, http.StatusBadRequest, fmt.Errorf("缺少 enabled"))
+		return
+	}
+	if err := s.ag.SetMeshEnabled(*req.Enabled); err != nil {
+		webx.WriteError(w, http.StatusBadRequest, err)
+		return
+	}
+	webx.WriteJSON(w, map[string]any{"ok": true, "enabled": *req.Enabled})
 }
 
 // decodeJSON 限制请求体大小并要求 application/json，避免跨站表单直接提交。

@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -40,6 +41,8 @@ type Status struct {
 	Peers       []proto.PeerNode `json:"peers"`
 	// Mesh 是组网数据面状态；未启用组网时为 nil。
 	Mesh *mesh.Status `json:"mesh,omitempty"`
+	// MeshEnabled 是本机是否参与组网（面板开关状态），与服务端下发的开关共同决定是否建卡。
+	MeshEnabled bool `json:"mesh_enabled"`
 	// MeshAllowLAN 是本机声明的局域网访问开关（本期仅声明，不转发）。
 	MeshAllowLAN bool `json:"mesh_allow_lan"`
 }
@@ -75,13 +78,83 @@ type Agent struct {
 	joinAsked  bool
 	joinMsg    string
 	mesh       *mesh.Engine
+	meshCancel context.CancelFunc
+	// ctx 是 Agent 的生命周期上下文，组网引擎跟随它启停。
+	ctx context.Context
 }
 
-// SetMesh 注入组网引擎；为 nil 表示本机未启用组网。
-func (a *Agent) SetMesh(eng *mesh.Engine) {
-	a.mu.Lock()
+// startMeshLocked 创建并启动组网引擎，调用方需持有 a.mu。
+// 服务端是否启用组网由下发的 NetConfig 决定，这里只负责本机数据面。
+func (a *Agent) startMeshLocked() (*mesh.Engine, error) {
+	if a.mesh != nil {
+		return a.mesh, nil
+	}
+	if a.ctx == nil {
+		return nil, errors.New("客户端尚未启动，暂时无法启用组网")
+	}
+	keys, err := mesh.LoadOrCreateKey(a.cfgPath + ".netkey")
+	if err != nil {
+		return nil, fmt.Errorf("组网密钥不可用: %w", err)
+	}
+	eng, err := mesh.New(mesh.Options{
+		NodeID:  a.cfg.Node,
+		Keys:    keys,
+		Enabled: true,
+		TunName: a.cfg.Mesh.TUN,
+		MTU:     a.cfg.Mesh.MTU,
+		Log:     a.log,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("组网引擎初始化失败: %w", err)
+	}
 	a.mesh = eng
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.meshCancel = cancel
+	go func() { _ = eng.Run(ctx) }()
+	return eng, nil
+}
+
+// SetMeshEnabled 运行时开关本机组网：落盘配置后创建或释放虚拟网卡，并重连同步服务端。
+// 关闭组网不会影响端口转发。
+func (a *Agent) SetMeshEnabled(enabled bool) error {
+	a.mu.Lock()
+	if a.cfg.Mesh.Enabled == enabled {
+		a.mu.Unlock()
+		return nil
+	}
+	prev := a.cfg.Mesh.Enabled
+	a.cfg.Mesh.Enabled = enabled
+	if err := config.Save(a.cfgPath, a.cfg); err != nil {
+		a.cfg.Mesh.Enabled = prev
+		a.mu.Unlock()
+		return err
+	}
+	var closing *mesh.Engine
+	var stopCancel context.CancelFunc
+	if enabled {
+		if _, err := a.startMeshLocked(); err != nil {
+			a.cfg.Mesh.Enabled = prev
+			_ = config.Save(a.cfgPath, a.cfg)
+			a.mu.Unlock()
+			return err
+		}
+	} else {
+		closing = a.mesh
+		stopCancel = a.meshCancel
+		a.mesh = nil
+		a.meshCancel = nil
+	}
 	a.mu.Unlock()
+	if stopCancel != nil {
+		// 先停组网协程，再释放设备，避免读写协程与网卡释放并发。
+		stopCancel()
+	}
+	if closing != nil {
+		_ = closing.Close()
+	}
+	a.log.Info("组网开关已更新", "enabled", enabled)
+	a.trigger()
+	return nil
 }
 
 // meshEngine 返回当前组网引擎（可能为 nil）。
@@ -147,6 +220,16 @@ func New(cfg *config.Config, cfgPath, joinSecret, version string, log *slog.Logg
 
 func (a *Agent) Run(ctx context.Context) error {
 	backoff := time.Second
+
+	a.mu.Lock()
+	a.ctx = ctx
+	startMesh := a.cfg.Mesh.Enabled
+	if startMesh {
+		if _, err := a.startMeshLocked(); err != nil {
+			a.log.Warn("组网未启用，端口转发不受影响", "err", err)
+		}
+	}
+	a.mu.Unlock()
 	const maxBackoff = 30 * time.Second
 	const resetAfter = time.Minute
 
@@ -604,6 +687,7 @@ func (a *Agent) Snapshot() Status {
 		ms := a.mesh.Status()
 		st.Mesh = &ms
 	}
+	st.MeshEnabled = a.cfg.Mesh.Enabled
 	st.MeshAllowLAN = a.cfg.Mesh.AllowLAN
 	if a.up {
 		st.ConnectedSeconds = int64(time.Since(a.since).Seconds())

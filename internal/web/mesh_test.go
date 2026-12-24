@@ -7,15 +7,19 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 
 	"mtun/internal/control"
 	"mtun/internal/state"
 )
 
+func boolPtr(v bool) *bool { return &v }
+
 func TestHandleNodeMeshSavesPolicy(t *testing.T) {
 	s := newUsageTestServer(t)
-	s.reg.Upsert(state.Update{ID: "node-a", MeshPubKey: "pub", MeshReady: true})
+	s.reg.Upsert(state.Update{ID: "node-a", MeshPubKey: "pub", MeshReady: boolPtr(true)})
 
 	body := `{"node":"node-a","allow_nodes":["node-b"],"allow_cidrs":["10.0.0.0/8"],` +
 		`"allow_ports":[{"from":8000,"to":8100}]}`
@@ -61,7 +65,7 @@ func TestHandleNodeMeshValidation(t *testing.T) {
 func TestHandleMeshOverview(t *testing.T) {
 	s := newUsageTestServer(t)
 	s.cfg.Mesh.CIDR = "100.64.0.0/10"
-	s.reg.Upsert(state.Update{ID: "node-a", MeshPubKey: "pub", MeshReady: true})
+	s.reg.Upsert(state.Update{ID: "node-a", MeshPubKey: "pub", MeshReady: boolPtr(true)})
 	s.ctl.SetMesh(control.MeshOptions{
 		Enabled:    true,
 		CIDR:       "100.64.0.0/10",
@@ -89,5 +93,35 @@ func TestHandleMeshOverview(t *testing.T) {
 	}
 	if !out.Enabled || out.CIDR == "" || len(out.Nodes) != 1 || !out.Nodes[0].Ready {
 		t.Fatalf("组网概览不符: %+v", out)
+	}
+}
+
+func TestHandleMeshToggle(t *testing.T) {
+	s := newUsageTestServer(t)
+	s.ctl.SetMesh(control.MeshOptions{Enabled: true, CIDR: "100.64.0.0/10", MTU: 1280})
+	s.cfg.Mesh.Enabled = true
+
+	rec := postJSON(t, s.handleMesh, `{"enabled":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("关闭组网失败: %d %s", rec.Code, rec.Body.String())
+	}
+	if s.ctl.MeshEnabled() {
+		t.Fatal("控制面仍在启用组网")
+	}
+	if s.cfg.Mesh.Enabled {
+		t.Fatal("内存配置未更新")
+	}
+	data, err := os.ReadFile(s.cfgPath)
+	if err != nil {
+		t.Fatalf("读取配置文件失败: %v", err)
+	}
+	if !strings.Contains(string(data), "enabled: false") {
+		t.Fatalf("开关未落盘: %s", data)
+	}
+
+	// 缺少 enabled 字段时必须拒绝，避免误把组网关掉。
+	rec = postJSON(t, s.handleMesh, `{}`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("缺少 enabled 期望 400，实际 %d", rec.Code)
 	}
 }

@@ -134,8 +134,9 @@ mtun rule delete -c client.yaml -name web
 
 ### 异地组网（可选）
 
-在 `client.yaml` 打开 `mesh.enabled: true` 并重启，本机会获得服务端分配的虚拟 IP（`100.64.x.x`），
-可直接用该 IP 访问其他节点。需要虚拟网卡权限：
+在控制台「网络」页打开「启用异地组网」开关（等价于写入 `client.yaml` 的 `mesh.enabled: true`，
+无需重启进程），本机会获得服务端分配的虚拟 IP（`100.64.x.x`），可直接用该 IP 访问其他节点；
+关闭开关会立即释放虚拟网卡。服务端关闭组网时，本机即使开着开关也不会建卡。需要虚拟网卡权限：
 
 - Linux：进程需 root 或 `CAP_NET_ADMIN`（需要 `/dev/net/tun`，并调用 `ip` 命令）
 - Windows：以管理员身份运行即可，`wintun.dll` 已内置并在首次启用组网时释放到

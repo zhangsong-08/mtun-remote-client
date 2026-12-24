@@ -220,27 +220,48 @@ func (e *Engine) Run(ctx context.Context) error {
 	return nil
 }
 
-// deviceLoop 轮询等待组网配置与地址就绪后创建虚拟网卡，并启动读包循环。
+// deviceLoop 跟随组网开关维护虚拟网卡：启用且拿到虚拟地址时创建，
+// 服务端关闭组网或本机停用时立即释放，重新启用后再建。
 func (e *Engine) deviceLoop(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			e.closeDevice()
 			return
 		case <-ticker.C:
 		}
+		if !e.isEnabled() {
+			if e.closeDevice() {
+				e.log.Info("组网已关闭，已释放虚拟网卡")
+			}
+			continue
+		}
 		if e.device() != nil {
-			return
+			continue
 		}
 		if !e.ensureDevice() {
 			// 缺驱动/权限时降低重试频率，避免每秒反复加载驱动。
 			time.Sleep(4 * time.Second)
 			continue
 		}
-		e.tunLoop(ctx)
-		return
+		go e.tunLoop(ctx)
 	}
+}
+
+// closeDevice 释放虚拟网卡；返回是否真的关闭了设备。
+func (e *Engine) closeDevice() bool {
+	e.devMu.Lock()
+	dev := e.dev
+	e.dev = nil
+	e.devErr = nil
+	e.devMu.Unlock()
+	if dev == nil {
+		return false
+	}
+	_ = dev.Close()
+	return true
 }
 
 // ensureDevice 在服务端已启用组网且拿得到虚拟地址时创建 TUN 设备。
@@ -507,6 +528,8 @@ type PeerStatus struct {
 
 // Status 是组网运行状态快照。
 type Status struct {
+	// Enabled 是服务端下发的组网开关（关闭时客户端不应保留虚拟网卡）。
+	Enabled      bool         `json:"enabled"`
 	Ready        bool         `json:"ready"`
 	Error        string       `json:"error,omitempty"`
 	Device       string       `json:"device,omitempty"`
@@ -526,6 +549,7 @@ type Status struct {
 func (e *Engine) Status() Status {
 	dev := e.device()
 	st := Status{
+		Enabled:      e.isEnabled(),
 		Ready:        dev != nil,
 		Relay:        e.relayName,
 		LastRegister: e.lastReg.Load(),

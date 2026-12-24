@@ -162,6 +162,10 @@ type device struct {
 	created   bool
 	writeMu   sync.Mutex
 	closeOnce sync.Once
+	// mu 保护会话与适配器句柄：Close 与 Read/Write 并发时必须互斥，
+	// 否则会在驱动仍收发时释放适配器内存，导致进程崩溃。
+	mu     sync.RWMutex
+	closed bool
 }
 
 func openDevice(cfg Config) (Device, error) {
@@ -235,6 +239,11 @@ func (d *device) Name() string { return d.name }
 func (d *device) Read(p []byte) (int, error) {
 	for {
 		var size uint32
+		d.mu.RLock()
+		if d.closed {
+			d.mu.RUnlock()
+			return 0, errors.New("虚拟网卡已关闭")
+		}
 		// 通过 syscall.Syscall 直接调用，满足 vet 对 uintptr→Pointer 的安全约定。
 		ptr, _, callErr := syscall.Syscall(d.api.receivePacket.Addr(), 2, d.session, uintptr(unsafe.Pointer(&size)), 0)
 		if ptr != 0 {
@@ -246,8 +255,10 @@ func (d *device) Read(p []byte) (int, error) {
 			buf := bytesAt(ptr, int(size))
 			copy(p[:n], buf[:n])
 			d.api.releaseReceivePacket.Call(d.session, ptr)
+			d.mu.RUnlock()
 			return n, nil
 		}
+		d.mu.RUnlock()
 		if callErr != errorNoMoreItems {
 			return 0, fmt.Errorf("读取虚拟网卡失败: %v", callErr)
 		}
@@ -259,6 +270,11 @@ func (d *device) Read(p []byte) (int, error) {
 func (d *device) Write(p []byte) (int, error) {
 	d.writeMu.Lock()
 	defer d.writeMu.Unlock()
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if d.closed {
+		return 0, errors.New("虚拟网卡已关闭")
+	}
 	for attempt := 0; attempt < 50; attempt++ {
 		ptr, _, callErr := syscall.Syscall(d.api.allocateSendPacket.Addr(), 2, d.session, uintptr(len(p)), 0)
 		if ptr != 0 {
@@ -278,13 +294,16 @@ func (d *device) Write(p []byte) (int, error) {
 
 func (d *device) Close() error {
 	d.closeOnce.Do(func() {
-		if d.session != 0 {
-			d.api.endSession.Call(d.session)
-			d.session = 0
+		d.mu.Lock()
+		d.closed = true
+		session, adapter := d.session, d.adapter
+		d.session, d.adapter = 0, 0
+		d.mu.Unlock()
+		if session != 0 {
+			d.api.endSession.Call(session)
 		}
-		if d.adapter != 0 {
-			d.api.closeAdapter.Call(d.adapter)
-			d.adapter = 0
+		if adapter != 0 {
+			d.api.closeAdapter.Call(adapter)
 		}
 	})
 	return nil

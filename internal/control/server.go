@@ -289,7 +289,7 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 				Endpoints:  []string{remote},
 				Publish:    rules,
 				MeshPubKey: msg.MeshPubKey,
-				MeshReady:  msg.MeshReady,
+				MeshReady:  &msg.MeshReady,
 				Now:        time.Now(),
 			})
 			// 同一接入密码换设备时，新设备接管冲突的公网端口（原设备保持在线）。
@@ -373,7 +373,14 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 				_ = cc.send(proto.TypeError, proto.Error{Message: err.Error()})
 				return
 			}
-			s.reg.Upsert(state.Update{ID: nodeID, Path: "relay", Now: time.Now()})
+			// 心跳可选携带虚拟网卡状态：虚拟网卡通常在建连后 1-2 秒才创建成功，
+			// 只有注册时上报会让服务端一直显示「未就绪」。
+			var hb proto.Heartbeat
+			if err := json.Unmarshal(env.Payload, &hb); err == nil {
+				s.reg.Upsert(state.Update{ID: nodeID, Path: "relay", MeshReady: hb.MeshReady, Now: time.Now()})
+			} else {
+				s.reg.Upsert(state.Update{ID: nodeID, Path: "relay", Now: time.Now()})
+			}
 			if err := s.sendStatus(cc, nodeID, s.tunnels.Statuses(nodeID)); err != nil {
 				return
 			}

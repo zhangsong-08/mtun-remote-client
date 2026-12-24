@@ -42,8 +42,10 @@ type Update struct {
 	Endpoints  []string
 	Publish    []proto.PublishRule
 	MeshPubKey string
-	MeshReady  bool
-	Now        time.Time
+	// MeshReady 为 nil 表示本次上报未携带网卡状态，沿用上一次的值；
+	// 心跳这类不关心网卡的更新不能把已就绪状态覆盖成未就绪。
+	MeshReady *bool
+	Now       time.Time
 }
 
 type Stats struct {
@@ -118,7 +120,9 @@ func (r *Registry) Upsert(in Update) {
 	if in.MeshPubKey != "" {
 		n.MeshPubKey = in.MeshPubKey
 	}
-	n.MeshReady = in.MeshReady
+	if in.MeshReady != nil {
+		n.MeshReady = *in.MeshReady
+	}
 	n.LastSeen = in.Now
 }
 

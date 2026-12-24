@@ -532,3 +532,29 @@ dialog textarea {
 .trend-wrap { padding: 8px 16px 0; }
 #trend-chart { width: 100%; height: 180px; display: block; }
 
+
+/* 开发环境横幅：仅在未注入版本号（version=dev）的开发构建中显示，发布构建自动隐藏。 */
+.dev-banner {
+  display: none;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  height: 28px;
+  line-height: 28px;
+  margin: -22px -26px 16px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #ffd28a;
+  background: #5c3a00;
+  border-bottom: 1px solid #8a5200;
+}
+.dev-banner.on { display: block; }
+.dev-banner span { display: inline-block; padding-left: 100%; animation: dev-marquee 18s linear infinite; }
+@keyframes dev-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-100%); }
+}
+@media (max-width: 760px) {
+  .dev-banner { margin: -16px -16px 12px; }
+}

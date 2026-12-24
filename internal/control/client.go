@@ -137,7 +137,12 @@ func (c *Client) Run(ctx context.Context) error {
 		case reason := <-rejected:
 			return fmt.Errorf("服务端已断开: %s", reason)
 		case <-ticker.C:
-			if err := proto.Send(enc, proto.TypeHeartbeat, proto.Heartbeat{NodeID: c.nodeID, Path: "relay"}); err != nil {
+			ready := c.meshReady != nil && c.meshReady()
+			if err := proto.Send(enc, proto.TypeHeartbeat, proto.Heartbeat{
+				NodeID:    c.nodeID,
+				Path:      "relay",
+				MeshReady: &ready,
+			}); err != nil {
 				return fmt.Errorf("发送心跳失败: %w", err)
 			}
 		}

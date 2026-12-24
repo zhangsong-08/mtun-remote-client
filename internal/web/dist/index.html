@@ -30,6 +30,7 @@
     </aside>
 
     <main class="main">
+      <div class="dev-banner" id="dev-banner"><span>目前处于开发环境 · 未发布版本，仅供开发与调试使用</span></div>
       <section class="page" id="page-overview">
         <div class="page-head">
           <h1>系统状态</h1>
@@ -265,6 +266,16 @@
           <span class="muted">节点之间通过虚拟 IP 互访，IP 包端到端加密后由服务端 UDP 中继盲转发</span>
         </div>
         <div class="note">组网需要客户端具备虚拟网卡权限：Linux 需 root 或 CAP_NET_ADMIN（/dev/net/tun），Windows 需管理员权限并把 wintun.dll 放在程序同目录。未就绪的节点只保留端口转发，不影响互访配置。</div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>组网开关</h2>
+            <span class="muted">关闭后所有客户端立即释放虚拟网卡，端口转发不受影响；改动会写入 server.yaml</span>
+          </div>
+          <div class="panel-body">
+            <label class="inline"><input type="checkbox" id="mesh-enabled"> 启用异地组网</label>
+          </div>
+          <div class="form-msg" id="mesh-switch-msg"></div>
+        </div>
         <div class="card-row" id="mesh-cards"></div>
         <div class="panel">
           <div class="panel-head">

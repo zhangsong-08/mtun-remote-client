@@ -348,8 +348,22 @@ Invoke-RestMethod -Uri "$base/api/status" -Headers $h
 
 成功返回 `{"ok":true,"allow_lan":true}`。改动会落盘到配置文件的 `mesh.allow_lan` 并重连服务端，
 服务端在下次注册时同步该声明。`GET /api/status` 的 `mesh` 字段返回组网数据面状态
-（`ready / self_ip / cidr / device / relay / tx_bytes / rx_bytes / dropped / error`），
-`mesh_allow_lan` 回显当前声明。
+（`enabled / ready / self_ip / cidr / device / relay / tx_bytes / rx_bytes / dropped / error`），
+`mesh_enabled` 回显本机开关，`mesh_allow_lan` 回显当前声明。
+
+### 4.5.3 POST /api/mesh/enable
+
+在面板上开关本机组网（「网络」页的「启用异地组网」开关）。
+
+```json
+{"enabled": true}
+```
+
+- `enabled=true`：创建组网引擎并启动虚拟网卡（需 TUN 权限），随后重连服务端上报公钥与就绪状态；
+- `enabled=false`：释放虚拟网卡并停止组网数据面，端口转发不受影响。
+- 改动落盘到配置文件的 `mesh.enabled`；缺少 `enabled` 字段返回 `400`。
+- 返回 `{"ok":true,"enabled":true}`。服务端关闭组网时，即使本机开着开关也不会建卡，
+  面板显示「服务端已关闭组网」。
 
 ### 4.6 GET /api/autostart
 
@@ -682,7 +696,7 @@ Invoke-RestMethod -Uri "$base/api/status" -Headers $h
     自动重启失败时返回 `restarting:false` 并提示手动重启。
 - 命令行等价操作：`mtun backup` / `mtun restore`，见第 7 节。
 
-### 5.16 GET /api/mesh
+### 5.16 GET/POST /api/mesh
 
 返回组网概览与各节点访问策略（面板「异地组网」页）。
 
@@ -701,8 +715,19 @@ Invoke-RestMethod -Uri "$base/api/status" -Headers $h
 }
 ```
 
-`enabled` 来自服务端配置的 `mesh.enabled`；`ready` 表示该客户端虚拟网卡已就绪。
+`enabled` 来自服务端配置的 `mesh.enabled`；`ready` 表示该客户端虚拟网卡已就绪
+（客户端会在心跳里补报，建连后 1-2 秒内即可刷新）。
 `relay` 只是监听地址（如 `:10002`），客户端会用自己连接的服务端主机补全。
+
+同一路径支持 `POST` 在面板上开关组网：
+
+```json
+{"enabled": false}
+```
+
+- 写入 `server.yaml` 的 `mesh.enabled`，并立即向所有在线客户端下发新的 `net` 配置；
+- 关闭后客户端会释放虚拟网卡，端口转发与面板功能不受影响；
+- 缺少 `enabled` 字段返回 `400`，返回 `{"ok":true,"enabled":false}`。
 
 ### 5.17 POST /api/nodes/mesh
 
